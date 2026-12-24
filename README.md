@@ -155,6 +155,10 @@ Sculpted seats, turned legs, carved profiles, scooped surfaces, and lofted lens-
 
 Supported organic techniques: revolved turned parts, closed-spline plan outlines, multi-section lofts with direction-tangent end conditions, rail-guided loft shaping, rounded apex tips (bullets/domes/eggs), spherical scoops, through-tenon trimming that follows curved surfaces. See `docs/organic-shapes.md` (shape taxonomy + inline recipes) and `docs/loft.md` (loft feature reference). The Esherick Stool example is the end-to-end showcase of the loop.
 
+### CAM inspection (existing milling setups)
+
+Use the read-only `capture_cam` and `validate_cam` MCP tools to inspect existing setups, tools, stock, coordinate systems and toolpath warnings. The preflight does not run collision or stock-removal simulation or authorize cutting. See [CAM inspection](docs/cam-inspection.md).
+
 ### Parameter Editor
 
 Dockable palette in Fusion 360 for iterating without Claude — edit parameters inline, click Rebuild (~14s), and changes write back to the `.py` file. Includes history with restore and a sync tab for capturing UI edits.
