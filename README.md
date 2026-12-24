@@ -213,6 +213,7 @@ Projects are saved to `~/shopprentice-projects/<project-name>/` with a script an
 ## Roadmap
 
 - **Advanced curved forms** — bent laminations, cabriole legs, steam-bent backs, Chinese traditional furniture (sculpted organic solids, turned parts, scooped surfaces, and lofted bodies are already supported — see Organic Shapes above)
+  - *There's a potential solution now (Dec 2026):* current models can work out a complicated piece's full sculpted outer form on their own — the remaining step is applying this skill's joinery knowledge to that form. See the shape-first discussion and a real example in [#134](https://github.com/ShopPrentice/shopprentice/issues/134); contributions welcome.
 - **More joinery** — castle joint, sliding dovetail, Japanese joinery (mortise & tenon, dovetail, box joint, domino, drawbore, dowel, dado/rabbet, lap, bridle, miter, spline, pocket hole, and wedged tenon are already implemented)
 - **Output** — cut lists, CNC toolpath hints, shop drawings (cut lists and shop drawings already ship in [ShopPrentice Studio](https://shopprentice.com))
 - **Other CAD platforms** — FreeCAD, Shapr3D, Onshape
