@@ -152,3 +152,37 @@ ext_input_b.setDistanceExtent(False, adsk.core.ValueInput.createByString("lj_dep
 ext_input_b.participantBodies = [body_b]
 comp.features.extrudeFeatures.add(ext_input_b)
 ```
+
+## Three-way lap for radial stretchers
+
+Use `woodworking.templates.three_way_lap` to build three equal rectangular
+rails with a shared centre. The long ends point 120 degrees apart. This is
+a three-level crossing, not three independent half-laps.
+
+```python
+from helpers import sp
+from woodworking.templates import three_way_lap
+
+bottom, middle, top = three_way_lap.build(
+    design.rootComponent, width="rail_w", thickness="rail_t",
+    reach="140 mm", tail="40 mm", ev=sp.DesignContext(design).ev)
+```
+
+Define positive length parameters `rail_w` and `rail_t` first. Reach and
+tail run from the origin along and against each rail's axis. Both must
+stay greater than √3/2 times the width, including after parameter edits.
+The template checks this at creation. Bottom faces lie on Z=0. Add end
+joinery separately after cutting the lap.
+
+| Pair in contact | Interface above bottom |
+| --- | --- |
+| Bottom and middle | T/3 |
+| Bottom and top outside the middle rail | T/3 |
+| Middle and top | 2T/3 |
+
+At the centre each member retains one third of the thickness T. Where
+only bottom and top overlap, the top retains two thirds to fill the gap.
+The top notch therefore has a step. Keep track of face orientation when
+flipping the middle rail. Dry-fit bottom, middle, then top from above
+before attaching the legs. The model uses nominal faces with no fit
+allowance or router corner relief. Check a sample in the actual stock.
