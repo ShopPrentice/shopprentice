@@ -253,6 +253,7 @@ For joints beyond M&T, T&G, and gap filling, **check for a template first** (`fr
 |-------|------|----------|--------|---------|
 | Frame & Panel | `docs/joinery/frame-and-panel.md` | `frame_and_panel` | `fp_` | Cabinet doors, chest lids, table tops, side panels |
 | Dado & Rabbet | `docs/joinery/dado-rabbet.md` | — (inline) | `dr_` | Shelves, case backs, drawer bottoms |
+| Three-way lap | `docs/joinery/lap-joint.md` | `three_way_lap` | — | Three radial stretchers at 120 degrees |
 | Lap Joint | `docs/joinery/lap-joint.md` | — | `lj_` | Frames, cross braces, lattice |
 | Box Joint | `docs/joinery/box-joint.md` | `finger_joint` | `bj_` | Boxes, drawers, decorative corners |
 | Bridle Joint | `docs/joinery/bridle-joint.md` | — | `br_` | Frame corners, open mortise T-connections |
