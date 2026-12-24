@@ -157,7 +157,7 @@ Supported organic techniques: revolved turned parts, closed-spline plan outlines
 
 ### CAM inspection (existing milling setups)
 
-Use the read-only `capture_cam` and `validate_cam` MCP tools to inspect existing setups, tools, stock, coordinate systems and toolpath warnings. The preflight does not run collision or stock-removal simulation or authorize cutting. See [CAM inspection](docs/cam-inspection.md).
+Use the read-only `capture_cam` and `validate_cam` MCP tools to inspect existing setups, tools, stock, coordinate systems and toolpath warnings. The preflight does not run collision or stock-removal simulation or authorize cutting. See [CAM inspection](docs/cam-inspection.md). Use [compact inspection output](docs/inspection-output.md) to reduce repeated design/CAM report context without skipping checks.
 
 ### Parameter Editor
 

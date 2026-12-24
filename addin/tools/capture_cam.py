@@ -9,6 +9,7 @@ from primitives.tool import Tool
 from primitives.item import Item
 from primitives.registry import register
 from .cam_inspection import inspect_cam, validate_snapshot
+from .report_output import add_output_options, cam_summary, format_report
 
 
 def _snapshot(setup_name=None, rapid_feed_mm_min=None):
@@ -33,25 +34,36 @@ def _snapshot(setup_name=None, rapid_feed_mm_min=None):
     return report
 
 
-def _response(action, setup_name=None, rapid_feed_mm_min=None):
+def _response(action, setup_name=None, rapid_feed_mm_min=None, mode=None, baseline_id=None):
     try:
         snapshot = _snapshot(setup_name, rapid_feed_mm_min)
         report = snapshot if action == "capture" else validate_snapshot(snapshot)
         report["document"] = snapshot["document"]
-        return {"content": [{"type": "text", "text": json.dumps(report, indent=2)}],
+        message = "CAM snapshot" if action == "capture" else report["status"]
+        if mode is not None or baseline_id is not None:
+            if action == "capture" and mode in ("summary", "diff"):
+                summary = cam_summary(snapshot, validate_snapshot(snapshot))
+            else:
+                summary = report
+            report = format_report(report, summary, mode=mode, baseline_id=baseline_id,
+                                   document=adsk.core.Application.get().activeDocument,
+                                   scope=("cam", action, setup_name, rapid_feed_mm_min))
+        content = (json.dumps(report, separators=(",", ":"))
+                   if mode in ("summary", "diff") else json.dumps(report, indent=2))
+        return {"content": [{"type": "text", "text": content}],
                 "isError": False,
-                "message": "CAM snapshot" if action == "capture" else report["status"]}
+                "message": message}
     except Exception as exc:
         return {"content": [{"type": "text", "text": str(exc)}],
                 "isError": True, "message": "CAM inspection unavailable"}
 
 
-def capture_handler(setup_name=None, rapid_feed_mm_min=None):
-    return _response("capture", setup_name, rapid_feed_mm_min)
+def capture_handler(setup_name=None, rapid_feed_mm_min=None, mode=None, baseline_id=None):
+    return _response("capture", setup_name, rapid_feed_mm_min, mode, baseline_id)
 
 
-def validate_handler(setup_name=None):
-    return _response("validate", setup_name)
+def validate_handler(setup_name=None, mode=None, baseline_id=None):
+    return _response("validate", setup_name, mode=mode, baseline_id=baseline_id)
 
 
 def _tool(name, description, include_estimate=False):
@@ -62,7 +74,7 @@ def _tool(name, description, include_estimate=False):
             "type": "number", "exclusiveMinimum": 0,
             "description": "Optional explicit rapid feed in mm/min for native time estimates. "
                            "Omit to skip time estimation. Feed scale 100%, tool change time 0."})
-    return tool.strict_schema()
+    return add_output_options(tool).strict_schema()
 
 
 register(Item.create_tool_item(
