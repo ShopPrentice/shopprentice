@@ -213,7 +213,12 @@ def _tool(op):
     params = _parameters(_get(tool, "parameters"), TOOL_PARAMETERS)
     # The operation's tool parameter values are also used by Fusion's own
     # parameter expressions. Prefer them when present.
-    params.update(_parameters(_get(op, "parameters"), TOOL_PARAMETERS))
+    overrides = _parameters(_get(op, "parameters"), TOOL_PARAMETERS)
+    # Prefer the operation value without losing diagnostics on the tool itself.
+    shadowed = {k: params[k] for k in overrides if k in params
+                and (params[k].get("error") or params[k].get("warning"))
+                and params[k] != overrides[k]}
+    params.update(overrides)
     holder = None
     try:
         data = json.loads(tool.toJson())
@@ -229,7 +234,8 @@ def _tool(op):
     except (AttributeError, RuntimeError, TypeError, ValueError):
         pass
     return {"description": _get(tool, "description"),
-            "parameters": params, "holderSegmentsPresent": holder}
+            "parameters": params, "holderSegmentsPresent": holder,
+            "overriddenParameterDiagnostics": shadowed}
 
 
 def _time(cam, target, rapid_feed_mm_min):
@@ -361,6 +367,20 @@ def validate_snapshot(report):
         findings.append({"severity": level, "code": code,
                          "setup": setup, "operation": operation, "detail": detail})
 
+    def check_parameters(parameters, setup, operation=None):
+        for param, info in parameters.items():
+            if info["enabled"] is False:
+                continue
+            for field in ("error", "warning"):
+                if not info.get(field):
+                    continue
+                detail = {"parameter": param, "message": info[field]}
+                if info["enabled"] is True:
+                    add(field, "PARAMETER_" + field.upper(), setup, operation, detail)
+                else:
+                    detail["diagnostic"] = field
+                    add("review", "PARAMETER_ENABLEMENT_UNKNOWN", setup, operation, detail)
+
     if not report["setups"]:
         add("error", "NO_SETUPS")
     for setup in report["setups"]:
@@ -377,6 +397,9 @@ def validate_snapshot(report):
             add("error", "SETUP_ERROR", name, detail=setup["error"])
         if setup["hasWarning"] is True or setup["warning"]:
             add("warning", "SETUP_WARNING", name, detail=setup["warning"])
+        if not all(isinstance(setup[k], bool) for k in ("hasError", "hasWarning")):
+            add("review", "SETUP_STATE_UNVERIFIED", name)
+        check_parameters(setup["setupParameters"], name)
         if not setup["models"]:
             add("error" if setup["models"] == [] else "review", "MODELS_MISSING_OR_UNKNOWN", name)
         if setup["models"] and any(x["boundingBoxMm"] is None for x in setup["models"]):
@@ -403,6 +426,8 @@ def validate_snapshot(report):
             add("review", "CALCULATED_STOCK_ENVELOPE_UNVERIFIED", name)
         if setup["fixturesEnabled"] is not True or not setup["fixtures"]:
             add("review", "FIXTURE_GEOMETRY_UNVERIFIED", name)
+        elif any(f["boundingBoxMm"] is None for f in setup["fixtures"]):
+            add("review", "FIXTURE_BOUNDS_UNAVAILABLE", name)
         if not setup["machine"] or setup["machine"]["simulationModelPresent"] is not True:
             add("review", "MACHINE_SIMULATION_MODEL_UNVERIFIED", name)
         if setup["operations"] is None:
@@ -434,14 +459,11 @@ def validate_snapshot(report):
                   or op["checkToolpath"] is not True or op["generating"] is not False
                   or not isinstance(op["hasError"], bool) or not isinstance(op["hasWarning"], bool)):
                 add("review", "TOOLPATH_STATE_UNVERIFIED", name, label)
-            for param, info in op["cuttingParameters"].items():
-                if info["enabled"] is not True:
-                    continue
-                if info.get("error"):
-                    add("error", "PARAMETER_ERROR", name, label, {"parameter": param, "message": info["error"]})
-                if info.get("warning"):
-                    add("warning", "PARAMETER_WARNING", name, label, {"parameter": param, "message": info["warning"]})
+            check_parameters(op["cuttingParameters"], name, label)
             tool = op["tool"]
+            if tool is not None:
+                check_parameters(tool["parameters"], name, label)
+                check_parameters(tool.get("overriddenParameterDiagnostics", {}), name, label)
             diameter = (tool or {}).get("parameters", {}).get("tool_diameter", {}).get("value")
             if tool is None:
                 add("error", "TOOL_MISSING_OR_UNAVAILABLE", name, label)

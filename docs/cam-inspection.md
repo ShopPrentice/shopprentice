@@ -64,6 +64,12 @@ findings, operation counts and explicitly unverified checks.
   **This never means machine-ready.** The result always has
   `simulationPerformed: false` and `machineReady: false`.
 
+Enabled setup, tool and cutting parameter errors fail preflight even when
+the numeric value looks valid. Warnings require review. Disabled parameters
+are skipped. A diagnostic with unknown parameter enablement, an unreadable
+setup error or warning flag, or a selected fixture without bounds requires
+review.
+
 Suppressed operations are excluded from active path validation. Optional
 operations are explicitly marked for review. In-progress generation and
 unknown fields are not treated as successful verification. A model extending

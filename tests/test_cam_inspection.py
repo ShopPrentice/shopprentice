@@ -33,6 +33,7 @@ def body(name):
 def make_setup(name="A", stock_mode=0):
     return NS(name=name, operationId=1, isSuppressed=False, isOptional=False,
               operationType=0, stockMode=stock_mode,
+              hasError=False, hasWarning=False, error="", warning="",
               parameters=Parameters(job_stockFixedX=10., job_stockFixedY=5.,
                                     job_stockFixedZ=2.),
               models=[body("part")], stockSolids=[body("stock")],
@@ -233,6 +234,62 @@ class TestCAMInspection(unittest.TestCase):
             with self.subTest(v=v), self.assertRaises(ValueError):
                 inspect_cam(cam, rapid_feed_mm_min=v)
         self.assertEqual(cam.calls, [])
+
+    def test_unknown_setup_flags_require_review(self):
+        for flag in ("hasError", "hasWarning"):
+            with self.subTest(flag=flag):
+                s = make_setup()
+                make_operation(s)
+                delattr(s, flag)
+                result = validate(inspect_cam(FakeCAM([s])))
+                self.assertEqual(result["status"], "needs_review")
+                self.assertEqual(result["findings"][0]["code"], "SETUP_STATE_UNVERIFIED")
+
+    def test_one_fixture_without_bounds_requires_review(self):
+        s = make_setup()
+        make_operation(s)
+        s.fixtures.append(NS(name="second clamp"))
+        result = validate(inspect_cam(FakeCAM([s])))
+        self.assertEqual(result["status"], "needs_review")
+        self.assertEqual(result["findings"][0]["code"], "FIXTURE_BOUNDS_UNAVAILABLE")
+
+    def test_stock_error_despite_positive_dimension(self):
+        s = make_setup()
+        make_operation(s)
+        s.parameters.itemByName("job_stockFixedX").error = "Invalid stock"
+        result = validate(inspect_cam(FakeCAM([s])))
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["findings"][0]["detail"]["parameter"], "job_stockFixedX")
+
+    def test_tool_error_despite_positive_diameter(self):
+        s = make_setup()
+        op = make_operation(s)
+        op.tool.parameters.itemByName("tool_diameter").error = "Invalid tool"
+        result = validate(inspect_cam(FakeCAM([s])))
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["findings"][0]["detail"]["parameter"], "tool_diameter")
+
+    def test_operation_override_does_not_hide_tool_error(self):
+        s = make_setup()
+        op = make_operation(s)
+        op.tool.parameters.itemByName("tool_diameter").error = "Invalid tool"
+        op.parameters = Parameters(tool_diameter=0.6)
+        report = inspect_cam(FakeCAM([s]))
+        tool = report["setups"][0]["operations"][0]["tool"]
+        self.assertEqual(tool["parameters"]["tool_diameter"]["value"], 6)
+        self.assertEqual(validate(report)["status"], "failed")
+
+    def test_parameter_diagnostic_with_unknown_enabled_state(self):
+        s = make_setup()
+        op = make_operation(s)
+        param = op.parameters.itemByName("maximumStepdown")
+        del param.isEnabled
+        param.error = "Invalid depth"
+        result = validate(inspect_cam(FakeCAM([s])))
+        self.assertEqual(result["status"], "needs_review")
+        finding = result["findings"][0]
+        self.assertEqual(finding["code"], "PARAMETER_ENABLEMENT_UNKNOWN")
+        self.assertEqual(finding["detail"]["message"], "Invalid depth")
 
     def test_disabled_parameter_diagnostic_is_not_active_error(self):
         s = make_setup()
