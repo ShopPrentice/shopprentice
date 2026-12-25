@@ -10,6 +10,7 @@ set -e
 # Flags:
 #   --claude-code   Install for Claude Code
 #   --codex         Install for Codex
+#   --codex-progressive  Install opt-in progressive Codex documentation
 #   --mcp           Install ShopPrentice add-in + auto-configure MCP tools
 #   --no-mcp        Skip MCP setup
 #   --all           All of the above
@@ -62,6 +63,7 @@ with open('$target_file', 'w') as f:
 # --- Parse flags ---
 opt_claude_code=false
 opt_codex=false
+opt_codex_progressive=false
 opt_mcp=false
 opt_no_mcp=false
 explicit_flags=false
@@ -70,6 +72,7 @@ for arg in "$@"; do
     case "$arg" in
         --claude-code) opt_claude_code=true; explicit_flags=true ;;
         --codex)       opt_codex=true;       explicit_flags=true ;;
+        --codex-progressive) opt_codex=true; opt_codex_progressive=true; explicit_flags=true ;;
         --mcp)         opt_mcp=true;         explicit_flags=true ;;
         --no-mcp)      opt_no_mcp=true;      explicit_flags=true ;;
         --all)         opt_claude_code=true; opt_codex=true; opt_mcp=true; explicit_flags=true ;;
@@ -203,9 +206,19 @@ content = content.replace('woodworking/', '$REPO_DIR/woodworking/')
 path.write_text(content)
 "
 
+    CODEX_ENTRYPOINT="SKILL.md"
+    if [ "$opt_codex_progressive" = true ]; then
+        if python3 "$CODEX_SKILL_TEMPLATE_DIR/build_progressive.py" "$CODEX_SKILL_DIR"; then
+            CODEX_ENTRYPOINT="SKILL-progressive.md"
+            echo "  Codex docs: progressive (full guide retained)"
+        else
+            echo "Warning: progressive docs generation failed; retaining full guide."
+        fi
+    fi
+
     python3 -c "
 from pathlib import Path
-template = Path('$CODEX_SKILL_TEMPLATE_DIR/SKILL.md').read_text()
+template = Path('$CODEX_SKILL_TEMPLATE_DIR/$CODEX_ENTRYPOINT').read_text()
 template = template.replace('__REPO_DIR__', '$REPO_DIR')
 Path('$CODEX_SKILL_DIR/SKILL.md').write_text(template)
 "
