@@ -77,6 +77,13 @@ outside the union bounding box of selected solid stock is flagged for review,
 but a model inside that envelope does **not** prove all required material is
 present (e.g. a hollow, precut or glued-up blank).
 
+## Compact output
+
+Use `mode: "summary"` for all current preflight findings and setup counts,
+or `mode: "diff"` with a previous `snapshotId` as `baseline_id` after changes.
+Use `mode: "full"` for detailed inspection. See
+[compact inspection output](inspection-output.md).
+
 ## Before machining
 
 A read-only preflight neither measures remaining material nor checks

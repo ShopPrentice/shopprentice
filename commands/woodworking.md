@@ -632,7 +632,7 @@ treat that result as a clean pass.**
 **Token efficiency:**
 - `capture_design` returns a compact summary (body names + bounding boxes + params). Full capture saved to temp file (path in response) — Read it only when deep inspection is needed.
 - `get_product_shots` and `get_screenshot` save images to files and return file paths. **Do NOT Read the image files** — just report the paths to the user. The user can open them directly.
-- Prefer `validate_design` (text-only, ~100 tokens) over screenshots for intermediate validation.
+- Prefer `validate_design({"mode":"summary"})` (all checks and findings, concise output) over screenshots for phase validation. Retain `snapshotId`; after changes, use `mode:"diff"` with `baseline_id` when comparing validation results. Use `mode:"full"` only for deeper diagnosis. Compare actual parameter/feature edits via `get_changes`; see `docs/inspection-output.md`. Older add-ins without these arguments use the original full call.
 
 <!-- SHOPPRENTICE_SCREENSHOT_MODE: none -->
 **Screenshot mode: none** — do NOT call `get_product_shots` or `get_screenshot` at any point. Use `validate_design` for all checks. Report validation results as text only. This setting overrides any screenshot instructions in topic files.
