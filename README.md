@@ -159,6 +159,8 @@ Supported organic techniques: revolved turned parts, closed-spline plan outlines
 
 Use the read-only `capture_cam` and `validate_cam` MCP tools to inspect existing setups, tools, stock, coordinate systems and toolpath warnings. The preflight does not run collision or stock-removal simulation or authorize cutting. See [CAM inspection](docs/cam-inspection.md).
 
+For long-running projects, [Fusion project checkpoints](docs/project-checkpoint.md) provide a compact, read-only handoff of current document observations and a portable comparison key for a new session.
+
 ### Parameter Editor
 
 Dockable palette in Fusion 360 for iterating without Claude — edit parameters inline, click Rebuild (~14s), and changes write back to the `.py` file. Includes history with restore and a sync tab for capturing UI edits.

@@ -30,3 +30,5 @@ from . import claim_document
 from . import get_queue_status
 
 from . import capture_cam
+
+from . import capture_project_checkpoint
