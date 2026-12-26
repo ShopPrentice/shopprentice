@@ -13,6 +13,9 @@ curl -sSL https://raw.githubusercontent.com/ShopPrentice/shopprentice/main/insta
 # Codex skill only
 curl -sSL https://raw.githubusercontent.com/ShopPrentice/shopprentice/main/install.sh | bash -s -- --codex
 
+# Optional progressive Codex docs (skill only; keep full guide as fallback)
+curl -sSL https://raw.githubusercontent.com/ShopPrentice/shopprentice/main/install.sh | bash -s -- --codex-progressive
+
 # MCP server only
 curl -sSL https://raw.githubusercontent.com/ShopPrentice/shopprentice/main/install.sh | bash -s -- --mcp
 
@@ -44,6 +47,32 @@ cd shopprentice
 The installer creates a `~/.shopprentice/repo` symlink pointing at your clone, so any `git pull` in the clone immediately updates the installed skill.
 
 For Codex, the installer creates a managed skill directory at `~/.codex/skills/woodworking`, generates a local `WOODWORKING.md` from the canonical `commands/woodworking.md`, applies the user's screenshot-mode config, and rewrites repo references to absolute paths. It refuses to overwrite an existing non-ShopPrentice Codex skill at that path.
+
+### Optional progressive Codex documentation
+
+Use `./install.sh --codex-progressive --no-mcp` from a local checkout to try
+progressive documentation. This changes only the Codex documentation entry
+point (not the Fusion add-in, Claude Code guide, planner, or validation tools).
+It retains the full, screenshot-configured `WOODWORKING.md` and generates a
+small `CORE.md` plus exact, heading-based section files from that same source.
+The core includes mode selection, live execution, screenshot policy and the
+complete verification checklist. It routes to mandatory domain/feature
+sections when the work needs them. Complex builds may still require most
+sections; don't skip a prerequisite to meet a token budget.
+
+Re-run with `--codex-progressive` on subsequent upgrades to keep the opt-in
+mode. Re-run `./install.sh --codex --no-mcp` to restore the original entry
+point. If the canonical headings change and section generation cannot be
+verified, the installer automatically falls back to the full guide.
+
+Run `python3 -m unittest tests.test_progressive_codex_skill -v` for lossless
+reconstruction, routing links, screenshot policies and install/revert checks.
+Run `python3 tests/benchmark_progressive_skill.py` for a reproducible UTF-8
+document-size comparison. These sizes measure one load of deduplicated
+documents, not actual model token usage or subscription quota. Benefits depend
+on the task, context already loaded and caching. Progressive mode is opt-in
+until independent end-to-end agent trials establish equivalent behavior.
+
 
 ## Upgrading the Fusion Add-in
 
