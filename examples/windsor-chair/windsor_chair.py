@@ -387,10 +387,19 @@ def run(context):
 
     # Compute splay/rake offsets in Python (Fusion expressions don't support tan/pi)
     def build_leg(comp, seat_body, seat_occ, name,
-                  top_x_expr, top_y_expr, splay_dir_x, splay_dir_y):
+                  top_x_expr, top_y_expr, splay_dir_x, splay_dir_y,
+                  front_y=0.0, side_x=0.0, proud=True):
         """Turned leg via Revolve. Axis sketch at seat underside.
         Top point (seat joint) is fixed. Foot position derived from splay offset.
         splay_dir_x/y: -1 or +1 for foot offset direction from top point.
+
+        front_y / side_x select WHICH seat corner this leg anchors to, so the
+        SAME routine builds all four legs independently (no Mirror — mirroring a
+        leg that later gets split/combined in the trim phase makes Fusion
+        regenerate the mirror and scramble body identities). front_y is the model
+        Y of the near end-edge (0 = front arc, seat_d = back arc); side_x is the
+        model X of the near side-edge (0 = left line, seat_w = right line). The
+        corner, its inward perpendicular, and the splay all derive from these.
         """
         import math as _ml
         from helpers import sp as _sp
@@ -416,8 +425,8 @@ def run(context):
 
         # ---- Find projected seat edges ----
         front_edge = None; side_edge = None
-        front_ref_pt = m2s_ax(P(ev("mid_x"), 0, top_z))
-        side_ref_pt = m2s_ax(P(0, ev("mid_y"), top_z))
+        front_ref_pt = m2s_ax(P(ev("mid_x"), front_y, top_z))
+        side_ref_pt = m2s_ax(P(side_x, ev("mid_y"), top_z))
 
         best_front_d = 1e10; best_side_d = 1e10
         for ci in range(ax_sk.sketchCurves.count):
@@ -698,15 +707,21 @@ def run(context):
         rf = comp.features.revolveFeatures.add(rev)
         rf.name = name; body = rf.bodies.item(0); body.name = name
 
-        # Tenon extension: extrude the tenon end face outward
-        tenon_face = find_face(body, "z", +1)
-        if tenon_face and tenon_face.loops.count > 0:
-            te_ext = comp.features.extrudeFeatures.createInput(
-                tenon_face, JOIN)
-            te_ext.setDistanceExtent(False, adsk.core.ValueInput.createByString("tenon_ext"))
-            te_ext.participantBodies = [body]
-            te_f = comp.features.extrudeFeatures.add(te_ext)
-            te_f.name = name + "_TenExt"
+        # Tenon extension: extrude the tenon end face outward (proud through-tenon).
+        # Skipped when proud=False so the tenon sits FLUSH at the seat top — then the
+        # trim phase needs no split/remove/rejoin on the leg, which is what keeps the
+        # per-leg foot chamfer and wedge-slot cut from being orphaned (a body that is
+        # split+rejoined loses its features' face associations → they read as
+        # zero-impact even though the geometry is there).
+        if proud:
+            tenon_face = find_face(body, "z", +1)
+            if tenon_face and tenon_face.loops.count > 0:
+                te_ext = comp.features.extrudeFeatures.createInput(
+                    tenon_face, JOIN)
+                te_ext.setDistanceExtent(False, adsk.core.ValueInput.createByString("tenon_ext"))
+                te_ext.participantBodies = [body]
+                te_f = comp.features.extrudeFeatures.add(te_ext)
+                te_f.name = name + "_TenExt"
 
         print("Built " + name)
         return rf, body
@@ -733,118 +748,67 @@ def run(context):
                     Seat_body_ref = occ.component.bRepBodies.item(j)
             break
 
-    # FL: front-left. Top at (leg_inset, leg_inset). Foot splays outward (-X, -Y)
-    # Build FL only, then mirror for all other legs
-    # FL: foot splays outward (-X = left, -Y = forward)
-    fl_feat, fl_body = build_leg(comp, Seat_body_ref, Seat_occ_ref, "Leg_FL",
-        "leg_inset", "leg_inset", -1, -1)
-
-    # Mirror plane perpendicular to seat side edge at its midpoint
-    # Draw line from (0,0) to (back_edge_x, seat_d) with parametric dimensions
-    # so it updates when seat_d or seat_back_w change.
-    import math as _mlg
+    # ── Four legs, each built INDEPENDENTLY at its own seat corner ─────
+    # NOT via Mirror: a mirrored leg is regenerated (and its body identity
+    # scrambled: Leg_FL → "Leg_FR (1) (1)") the moment the through-tenon trim
+    # phase later SplitBody/Combines it, which then makes the per-leg seat
+    # mortise + wedge-slot cuts miss their now-renamed targets (zero-impact
+    # features) and leaves the legs disconnected from the seat. Building each
+    # leg from its own corner keeps every body reference stable through the
+    # trim. The four legs are congruent by symmetry — that trips the
+    # replication advisory (advisory only, never fails the build); the
+    # independent construction is deliberate and required here.
     from helpers import sp as _sp_mir
+    from woodworking.templates import tenon_wedge as tw
+    import importlib; importlib.reload(tw)
+    tw.define_params(params, prefix="tw", slot_w="0.08 in",
+                     depth_ratio="1 / 2", offset_ratio="1 / 4")
 
-    side_sk = comp.sketches.add(comp.xYConstructionPlane)
-    side_sk.name = "SideEdge_Sk"
-    m2s_side = side_sk.modelToSketchSpace
-    bex = ev("back_edge_x")
-    sd = ev("seat_d")
-    s_front = m2s_side(P(0, 0, 0))
-    s_back = m2s_side(P(bex, sd, 0))
-    side_line = side_sk.sketchCurves.sketchLines.addByTwoPoints(
-        P(s_front.x, s_front.y, 0), P(s_back.x, s_back.y, 0))
-    side_line.isConstruction = True
+    seat_w_v = ev("seat_w")
+    seat_d_v = ev("seat_d")
 
-    # ANCHOR (non-root: Legs component): the side line runs between the seat's
-    # front-left corner (0,0) and back-left corner (back_edge_x, seat_d). Project
-    # the Seat (parent) outline and tie BOTH endpoints to the projected seat
-    # corners via coincidence — no dimension touches the sketch origin. The
-    # front-left corner sits at world (0,0), so anchor_pt is called with
-    # exclude_origin=False to grab that real projected parent vertex (the
-    # constraint references parent geometry, NOT side_sk.originPoint).
-    _sp_mir.project_face(side_sk, Seat_body_ref, Seat_occ_ref, "z", -1)
-    _front_anchor = _sp_mir.anchor_pt(side_sk, 0, 0, 0, exclude_origin=False)
-    _back_anchor = _sp_mir.anchor_pt(side_sk, bex, sd, 0)
-    if _front_anchor and _back_anchor:
-        side_sk.geometricConstraints.addCoincident(
-            side_line.startSketchPoint, _front_anchor)
-        side_sk.geometricConstraints.addCoincident(
-            side_line.endSketchPoint, _back_anchor)
-    else:
-        print(f"WARNING: windsor side_sk anchor_pt returned None "
-              f"(front={_front_anchor}, back={_back_anchor}), "
-              f"sketch left under-constrained")
-
-    # Create path from side line, then plane at midpoint (0.5 = 50%)
-    side_path = comp.features.createPath(side_line, False)
-    side_mid_inp = comp.constructionPlanes.createInput()
-    side_mid_inp.setByDistanceOnPath(side_path, adsk.core.ValueInput.createByString("0.5"))
-    side_mid_pl = comp.constructionPlanes.add(side_mid_inp)
-    side_mid_pl.name = "LegSideMid"
-
-    # Chamfer FL leg foot edges BEFORE mirroring (mirrors replicate it)
-    if ev("ch_leg") > 0:
+    def _chamfer_foot(body, nm):
+        if ev("ch_leg") <= 0:
+            return
         bot_edges = adsk.core.ObjectCollection.create()
-        for ei in range(fl_body.edges.count):
-            e = fl_body.edges.item(ei)
-            if e.startVertex and e.endVertex and e.startVertex.geometry.z < 0.5 and e.endVertex.geometry.z < 0.5:
+        for ei in range(body.edges.count):
+            e = body.edges.item(ei)
+            if e.startVertex and e.endVertex and \
+               e.startVertex.geometry.z < 0.5 and e.endVertex.geometry.z < 0.5:
                 bot_edges.add(e)
         if bot_edges.count > 0:
             ch = comp.features.chamferFeatures.createInput2()
             ch.chamferEdgeSets.addEqualDistanceChamferEdgeSet(
                 bot_edges, adsk.core.ValueInput.createByString("ch_leg"), True)
-            comp.features.chamferFeatures.add(ch).name = "Leg_FL_Ch"
+            comp.features.chamferFeatures.add(ch).name = nm + "_Ch"
 
-    # Mirror FL across side edge midplane → BL (before wedges)
-    mir_y = mirror_bodies(comp, [fl_body], side_mid_pl, "LegMirY")
-    bl_body = mir_y.bodies.item(0)
-    bl_body.name = "Leg_BL"
+    leg_bodies = {}
+    leg_wedges = {}
+    # (name, splay_dir_x, splay_dir_y, front_y, side_x) — one per corner.
+    for nm, sdx, sdy, fy, sx in [
+        ("Leg_FL", -1, -1, 0.0,      0.0),
+        ("Leg_FR", +1, -1, 0.0,      seat_w_v),
+        ("Leg_BL", -1, +1, seat_d_v, 0.0),
+        ("Leg_BR", +1, +1, seat_d_v, seat_w_v),
+    ]:
+        _f, _b = build_leg(comp, Seat_body_ref, Seat_occ_ref, nm,
+            "leg_inset", "leg_inset", sdx, sdy, front_y=fy, side_x=sx, proud=False)
+        _chamfer_foot(_b, nm)
+        _wedge = tw.round_tenon(comp, tenon_body=_b,
+            mortise_body=Seat_body_ref,
+            end_face=find_face(_b, "z", +1),
+            tenon_depth_expr="seat_t",
+            tenon_diam_expr="leg_tenon_dia",
+            grain_dir=(0, 1, 0),  # seat grain front-to-back (Y)
+            name="TW_" + nm.split("_")[1], ev=ev)
+        leg_bodies[nm] = _b
+        leg_wedges[nm] = _wedge
 
-    # Tenon wedges on FL and BL independently (correct grain_dir on each)
-    from woodworking.templates import tenon_wedge as tw
-    import importlib; importlib.reload(tw)
-    tw.define_params(params, prefix="tw", slot_w="0.08 in",
-                     depth_ratio="1 / 2", offset_ratio="1 / 4")
-    fl_end_face = find_face(fl_body, "z", +1)
-    fl_wedge = tw.round_tenon(comp, tenon_body=fl_body,
-        mortise_body=Seat_body_ref,
-        end_face=fl_end_face,
-        tenon_depth_expr="seat_t",
-        tenon_diam_expr="leg_tenon_dia",
-        grain_dir=(0, 1, 0),  # seat grain front-to-back (Y)
-        name="TW_FL", ev=ev)
-    bl_end_face = find_face(bl_body, "z", +1)
-    bl_wedge = tw.round_tenon(comp, tenon_body=bl_body,
-        mortise_body=Seat_body_ref,
-        end_face=bl_end_face,
-        tenon_depth_expr="seat_t",
-        tenon_diam_expr="leg_tenon_dia",
-        grain_dir=(0, 1, 0),  # seat grain front-to-back (Y)
-        name="TW_BL", ev=ev)
-
-    # Mirror FL+BL across XMid → FR+BR (slots replicate via mirror)
-    mir_coll = adsk.core.ObjectCollection.create()
-    mir_coll.add(fl_body)
-    mir_coll.add(bl_body)
-    mir_inp = comp.features.mirrorFeatures.createInput(mir_coll, XMid)
-    mir_feat = comp.features.mirrorFeatures.add(mir_inp)
-    mir_feat.name = "LegMirX"
-    for i in range(mir_feat.bodies.count):
-        b = mir_feat.bodies.item(i)
-        if b.boundingBox.minPoint.y < ev("mid_y"):
-            b.name = "Leg_FR"
-        else:
-            b.name = "Leg_BR"
-    # Mirror wedge bodies separately across XMid
-    mir_w_x = mirror_bodies(comp, [fl_wedge, bl_wedge], XMid, "WedgeMirX")
-    for i in range(mir_w_x.bodies.count):
-        b = mir_w_x.bodies.item(i)
-        if b.boundingBox.minPoint.y < ev("mid_y"):
-            b.name = "TW_FR"
-        else:
-            b.name = "TW_BR"
-    print("Legs: 4 + 4 wedges (chamfered, wedged, mirrored)")
+    fl_body = leg_bodies["Leg_FL"]
+    bl_body = leg_bodies["Leg_BL"]
+    fr_body = leg_bodies["Leg_FR"]
+    br_body = leg_bodies["Leg_BR"]
+    print("Legs: 4 built independently + 4 wedges")
 
     # Body-relative refs: stretchers reference legs, wedges reference legs
     ref_leg_fl = find_body("Leg_FL")
@@ -932,6 +896,8 @@ def run(context):
 
     fl_axis = _leg_axis(Legs_c, fl_body, "FL")
     bl_axis = _leg_axis(Legs_c, bl_body, "BL")
+    fr_axis = _leg_axis(Legs_c, fr_body, "FR")
+    br_axis = _leg_axis(Legs_c, br_body, "BR")
 
     # ---- Left side stretcher (FL → BL) via template ----
     Str_Left = ts.build(Legs_c, axis_a=fl_axis, axis_b=bl_axis,
@@ -940,13 +906,19 @@ def run(context):
                         profile="barrel",
                         name="Str_Left", ev=ev)
 
-    # Mirror left stretcher → right stretcher
-    if Str_Left:
-        StrMirX = mirror_bodies(Legs_c, [Str_Left], XMid, "StrMirX")
-        Str_Right = StrMirX.bodies.item(0)
-        Str_Right.name = "Str_Right"
-    else:
-        Str_Right = None
+    # ---- Right side stretcher (FR → BR) — built INDEPENDENTLY from the FR/BR
+    # leg axes, not mirrored from Str_Left. A mirror of a turned-stretcher body
+    # (which carries tenon combine history) fits the mirror-image of the LEFT
+    # legs, not the actual FR/BR legs, so its tenons miss and it ends up a
+    # disconnected cluster. Building it from FR/BR axes seats its tenons in the
+    # real right-hand legs. ----
+    Str_Right = None
+    if fr_axis and br_axis:
+        Str_Right = ts.build(Legs_c, axis_a=fr_axis, axis_b=br_axis,
+                             dist_a="str_z", dist_b="str_z",
+                             body_dia_expr="str_leg_dia", prefix="str",
+                             profile="barrel",
+                             name="Str_Right", ev=ev)
 
     # Body-relative refs: cross stretcher references side stretchers
     ref_str_left = find_body("Str_Left")
@@ -969,36 +941,37 @@ def run(context):
                                  name="Str_Cross", ev=ev)
 
     # ---- Wedges on stretcher joints ----
-    # Side stretcher wedges (FL and BL ends)
-    sl_wedges = []
-    if Str_Left:
-        pfaces = []
-        for fi in range(Str_Left.faces.count):
-            f = Str_Left.faces.item(fi)
-            if isinstance(f.geometry, adsk.core.Plane):
-                pfaces.append(f)
+    # Wedge BOTH side stretchers independently (Str_Right is no longer a
+    # mirror, so its wedges must be built against the real FR/BR legs). Each
+    # stretcher has two small planar end faces (the tenon ends); wedge the one
+    # nearer each leg into that leg.
+    import math as _mstr_w
+
+    def _wedge_side_stretcher(str_body, legA, nameA, legB, nameB):
+        if not str_body:
+            return
+        pfaces = [str_body.faces.item(fi) for fi in range(str_body.faces.count)
+                  if isinstance(str_body.faces.item(fi).geometry, adsk.core.Plane)]
         pfaces.sort(key=lambda f: f.area)
-        fl_bb = fl_body.boundingBox
-        fl_cx = (fl_bb.minPoint.x + fl_bb.maxPoint.x) / 2
-        fl_cy = (fl_bb.minPoint.y + fl_bb.maxPoint.y) / 2
-        for wi, ef in enumerate(pfaces[:2]):
+        abb = legA.boundingBox
+        a_cx = (abb.minPoint.x + abb.maxPoint.x) / 2
+        a_cy = (abb.minPoint.y + abb.maxPoint.y) / 2
+        for ef in pfaces[:2]:
             fc = ef.pointOnFace
-            import math as _mstr_w
-            d_fl = _mstr_w.sqrt((fc.x - fl_cx)**2 + (fc.y - fl_cy)**2)
-            mort = fl_body if d_fl < 10 else bl_body
-            wname = "TW_SL_FL" if d_fl < 10 else "TW_SL_BL"
-            w = tw.round_tenon(Legs_c, tenon_body=Str_Left,
-                mortise_body=mort, end_face=ef,
+            near_a = _mstr_w.sqrt((fc.x - a_cx) ** 2 + (fc.y - a_cy) ** 2) < 10
+            # defer_cut: the stretcher is SplitBody-trimmed at the leg later, so
+            # cut each wedge's slot AFTER the trim (post-trim pass below) to keep
+            # the cut the stretcher's last feature — otherwise the split orphans
+            # its faces and validate_design reports it zero-impact.
+            tw.round_tenon(Legs_c, tenon_body=str_body,
+                mortise_body=legA if near_a else legB,
+                end_face=ef,
                 tenon_depth_expr="leg_dia",
                 tenon_diam_expr="str_end_dia",
-                name=wname, ev=ev)
-            sl_wedges.append(w)
+                name=nameA if near_a else nameB, ev=ev, defer_cut=True)
 
-    # Mirror stretcher wedges
-    if sl_wedges:
-        sl_w_mir = mirror_bodies(Legs_c, sl_wedges, XMid, "StrWedgeMirX")
-        for wi in range(sl_w_mir.bodies.count):
-            sl_w_mir.bodies.item(wi).name = "TW_SR_" + str(wi)
+    _wedge_side_stretcher(Str_Left, fl_body, "TW_SL_FL", bl_body, "TW_SL_BL")
+    _wedge_side_stretcher(Str_Right, fr_body, "TW_SR_0", br_body, "TW_SR_1")
 
     # Cross stretcher wedges
     if Str_Cross:
@@ -1016,7 +989,7 @@ def run(context):
                 mortise_body=mort, end_face=ef,
                 tenon_depth_expr="stc_mid_dia",
                 tenon_diam_expr="stc_end_dia",
-                name=wname, ev=ev)
+                name=wname, ev=ev, defer_cut=True)
 
     print("Stretchers: " + str(sum(1 for s in [Str_Left, Str_Right, Str_Cross] if s)) + " built via template")
 
@@ -1547,81 +1520,30 @@ def run(context):
         print(f"  {label}: {removed} tips removed")
 
     if _legs_c and _seat_b:
-        # ── A) Leg tenons through seat ──────────────────────────
-        # Position-based approach: splitting mirror-source bodies
-        # causes Fusion to regenerate the mirror, losing FL/BL names.
-        # Instead of name-matching, use Z-height to classify fragments.
+        # ── A) Leg tenons into seat ─────────────────────────────
+        # Legs are built FLUSH (proud=False): the tenon top sits at the seat
+        # top, so there are no proud tips to trim. Skip the split/remove/rejoin
+        # entirely — that keeps each leg a single, un-regenerated body, so its
+        # foot chamfer and wedge-slot cut keep their face associations (a
+        # split+rejoined body orphans them → they read as zero-impact even
+        # though the geometry is there) and the leg keeps its clean name.
+        mid_x = ev("mid_x")
+        mid_y = ev("mid_y")
         seat_top_z = ev("seat_h")
         seat_bot_z = seat_top_z - ev("seat_t")
         _sp = _seat_b.createForAssemblyContext(_seat_occ)
 
-        # 1. Split all leg + wedge bodies at seat surface.
-        #    (Skip stretchers — they don't go through the seat.)
-        for bi in range(_legs_c.bRepBodies.count - 1, -1, -1):
-            b = _legs_c.bRepBodies.item(bi)
-            if "Str" in b.name:
-                continue
-            try:
-                si = root.features.splitBodyFeatures.createInput(
-                    b.createForAssemblyContext(_legs_occ2), _sp, True)
-                root.features.splitBodyFeatures.add(si)
-            except Exception:
-                pass
-
-        # 2. Remove fragments on the +Z side of the seat (proud tips).
-        #    Uses body_side (not Z-threshold) so the scooped surface
-        #    is accounted for correctly.
-        removed = 0
-        for bi in range(_legs_c.bRepBodies.count - 1, -1, -1):
-            b = _legs_c.bRepBodies.item(bi)
-            if "Str" in b.name:
-                continue
-            if _sp_trim.body_side(b, _seat_b, (0, 0, 1)) == 'outside':
-                try:
-                    root.features.removeFeatures.add(
-                        b.createForAssemblyContext(_legs_occ2))
-                    removed += 1
-                except Exception:
-                    pass
-
-        # 3. Rejoin LEG interior fragments only (tenon pieces inside
-        #    the seat). Group by XY quadrant. SKIP wedge bodies (TW_)
-        #    — they must stay as separate bodies (contrasting wood).
-        mid_x = ev("mid_x")
-        mid_y = ev("mid_y")
-        quadrants = {}
-        for bi in range(_legs_c.bRepBodies.count):
-            b = _legs_c.bRepBodies.item(bi)
-            if "Str" in b.name or "TW" in b.name:
-                continue
-            com = b.physicalProperties.centerOfMass
-            qx = "L" if com.x < mid_x else "R"
-            qy = "F" if com.y < mid_y else "B"
-            q = qx + qy
-            quadrants.setdefault(q, []).append(b)
-
-        for q, bodies in quadrants.items():
-            if len(bodies) <= 1:
-                continue
-            bodies.sort(key=lambda b: b.volume, reverse=True)
-            main = bodies[0]
-            mp = main.createForAssemblyContext(_legs_occ2)
-            for frag in bodies[1:]:
-                try:
-                    _sp_trim.combine(
-                        mp, frag.createForAssemblyContext(_legs_occ2),
-                        JOIN_t, False, f"Leg_{q}_Rejoin")
-                except Exception:
-                    pass
-        print(f"  Legs → Seat: {removed} tips removed, fragments rejoined")
-
-        # 4. CUT seat mortises with ALL leg + wedge bodies.
+        # CUT the seat socket with each LEG and its wedge (keepTool). The wedge
+        # must cut too: the leg (minus its wedge slot) leaves a thin slot-shaped
+        # sliver of seat material, which the wedge body then fills — so without
+        # the wedge cut the wedge interferes with that sliver. Stretcher wedges
+        # (TW_S*, at stretcher height) don't reach the seat and are excluded by
+        # the Z-overlap test. Legs are flush, so no split/rejoin is needed.
         for bi in range(_legs_c.bRepBodies.count):
             b = _legs_c.bRepBodies.item(bi)
             if "Str" in b.name:
                 continue
             bb = b.boundingBox
-            # Only use bodies that reach INTO the seat (overlap seat Z range)
             if bb.maxPoint.z > seat_bot_z and bb.minPoint.z < seat_top_z:
                 try:
                     _sp_trim.combine(
@@ -1629,7 +1551,7 @@ def run(context):
                         CUT_t, True, f"{b.name}_Mort")
                 except Exception:
                     pass
-        print("  Seat mortises + wedge pockets cut")
+        print("  Seat mortises cut (legs flush — no tip trim)")
 
         # ── B) Side stretcher tenons through legs ───────────────
         # Find legs by XY quadrant position (names unreliable after
@@ -1669,7 +1591,9 @@ def run(context):
                     [sname] + wnames, leg, _legs_occ2, d,
                     f"{sname} → {qx}{qy}")
 
-            # Mortises: CUT leg with stretcher
+            # Mortises: CUT leg with stretcher only. (Cutting the leg with the
+            # wedge too is a no-op — the wedge sits inside the mortise the
+            # stretcher just carved, so it removes nothing: zero-impact.)
             sb = _find_best(_legs_c, sname)
             if sb:
                 for qx, qy in leg_qs:
@@ -1679,16 +1603,6 @@ def run(context):
                             _sp_trim.combine(leg, sb, CUT_t, True,
                                              f"{sname}_{qx}{qy}_Mort")
                         except Exception: pass
-                for wn in wnames:
-                    wb = _find_best(_legs_c, wn)
-                    if not wb: continue
-                    for qx, qy in leg_qs:
-                        leg = _find_leg(_legs_c, qx, qy)
-                        if leg:
-                            try:
-                                _sp_trim.combine(leg, wb, CUT_t, True,
-                                                 f"{wn}_{qx}{qy}_Mort")
-                            except Exception: pass
 
         # ── C) Cross stretcher through side stretchers ──────────
         xb = _find_best(_legs_c, "Str_Cross")
@@ -1705,6 +1619,9 @@ def run(context):
                     f"Str_Cross → {ss_name}")
             xb = _find_best(_legs_c, "Str_Cross")
             if xb:
+                # CUT each side stretcher with the cross stretcher only (the
+                # cross wedge sits in that mortise void — cutting with it is a
+                # zero-impact no-op).
                 for ss_name in ["Str_Left", "Str_Right"]:
                     ss = _find_best(_legs_c, ss_name)
                     if ss:
@@ -1712,16 +1629,24 @@ def run(context):
                             _sp_trim.combine(ss, xb, CUT_t, True,
                                              f"SC_{ss_name}_Mort")
                         except Exception: pass
-                for wn in ["TW_SC_L", "TW_SC_R"]:
-                    wb = _find_best(_legs_c, wn)
-                    if wb:
-                        for ss_name in ["Str_Left", "Str_Right"]:
-                            ss = _find_best(_legs_c, ss_name)
-                            if ss:
-                                try:
-                                    _sp_trim.combine(ss, wb, CUT_t, True,
-                                                     f"{wn}_Mort")
-                                except Exception: pass
+
+        # ── C2) Deferred stretcher wedge SLOT cuts ──────────────
+        # The side + cross stretcher wedges were built with defer_cut=True: cut
+        # each slot into its host stretcher NOW, after the host's SplitBody trim
+        # (sections B/C), so the cut is the stretcher's last feature and its
+        # faces aren't orphaned (which read as zero-impact). Done before the
+        # section-D wedge intersect-trim, while the wedge still overlaps the
+        # stretcher tenon.
+        for wn, host_name in [("TW_SL_FL", "Str_Left"), ("TW_SL_BL", "Str_Left"),
+                              ("TW_SR_0", "Str_Right"), ("TW_SR_1", "Str_Right"),
+                              ("TW_SC_L", "Str_Cross"), ("TW_SC_R", "Str_Cross")]:
+            wb = _find_best(_legs_c, wn)
+            host = _find_best(_legs_c, host_name)
+            if wb and host:
+                try:
+                    _sp_trim.combine(host, wb, CUT_t, True, f"{wn}_Cut")
+                except Exception as _e:
+                    print("  deferred slot cut fail " + wn + ": " + str(_e))
 
         # ── D) Final cleanup: split + trim remaining stretcher wedges ──
         # Mirror recompute renames TW_SL_* → TW_SR_*, so section B
@@ -1781,6 +1706,56 @@ def run(context):
             print(f"  Final cleanup: {final_trimmed} wedges intersect-trimmed")
 
     print("All through-tenons trimmed, mortises + wedge pockets cut")
+
+    # ══════════════════════════════════════════════════════════════
+    # SPINDLE SOCKETS — seat (base) + crest rail (top)
+    # Each spindle is a full-length turned cylinder; without sockets its
+    # ends interpenetrate the seat and crest (real interferences) and the
+    # crest floats as its own cluster. Cut each socket with the spindle as
+    # tool (keepTool) so the spindle tenon fills a mortise: overlap becomes
+    # clean face contact, tying the crest into the assembly. ("If it fits,
+    # it cuts.")
+    # ══════════════════════════════════════════════════════════════
+    _back_c = _back_occ = None
+    for _oi in range(root.occurrences.count):
+        _o = root.occurrences.item(_oi)
+        if _o.component.name == "Back":
+            _back_c = _o.component; _back_occ = _o; break
+    _sk_seat_c = _sk_seat_occ = _sk_seat_b = None
+    for _oi in range(root.occurrences.count):
+        _o = root.occurrences.item(_oi)
+        if _o.component.name == "Seat":
+            _sk_seat_occ = _o; _sk_seat_c = _o.component
+            for _bi in range(_sk_seat_c.bRepBodies.count):
+                if _sk_seat_c.bRepBodies.item(_bi).name == "Seat":
+                    _sk_seat_b = _sk_seat_c.bRepBodies.item(_bi); break
+            break
+    _crest_b = None
+    if _back_c:
+        for _bi in range(_back_c.bRepBodies.count):
+            if _back_c.bRepBodies.item(_bi).name == "CrestRail":
+                _crest_b = _back_c.bRepBodies.item(_bi); break
+    if _back_c and _sk_seat_b:
+        _seat_pxy = _sk_seat_b.createForAssemblyContext(_sk_seat_occ)
+        _n_skt = 0
+        for _bi in range(_back_c.bRepBodies.count):
+            b = _back_c.bRepBodies.item(_bi)
+            if not b.name.startswith("Spin_"):
+                continue
+            try:
+                _sp_trim.combine(_seat_pxy,
+                    b.createForAssemblyContext(_back_occ),
+                    CUT_t, True, b.name + "_SeatSkt")
+            except Exception as _e:
+                print("  spindle seat socket fail " + b.name + ": " + str(_e))
+            if _crest_b:
+                try:
+                    _sp_trim.combine(_crest_b, b, CUT_t, True,
+                                     b.name + "_CrestSkt")
+                    _n_skt += 1
+                except Exception as _e:
+                    print("  spindle crest socket fail " + b.name + ": " + str(_e))
+        print("  Spindle sockets cut: seat + crest (%d spindles)" % _n_skt)
 
     # ── HIDE CONSTRUCTION ─────────────────────────────────────────
     def _hide_construction(c):

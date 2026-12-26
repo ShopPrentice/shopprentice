@@ -1,6 +1,40 @@
 import adsk.core
 import adsk.fusion
 
+# Tier 2: certified-generator lookup. Optional — if genreg/manifest are absent,
+# every sketch falls back to the solver pin/resolve (current behavior, no-op).
+# Guarded import so deps.py still loads standalone (tests) and as a package.
+try:
+    from . import genreg as _genreg
+except Exception:
+    try:
+        import genreg as _genreg
+    except Exception:
+        _genreg = None
+
+
+def _generator_certified(sk, manifest):
+    """True iff ``sk`` carries a generator stamp that is certified + source-
+    unchanged in ``manifest``. False (→ solver fallback) whenever genreg is
+    missing, the manifest is empty, the sketch is unstamped, or the source hash
+    no longer matches (edited generator). Fail-closed in every uncertain case."""
+    if not manifest or _genreg is None:
+        return False
+    stamp = _genreg.read_stamp(sk)
+    if not stamp:
+        return False
+    return _genreg.is_certified_stamp(stamp, manifest=manifest)
+
+
+def _load_cert_manifest():
+    """Load the certification manifest once per validate_deps run; {} if absent."""
+    if _genreg is None:
+        return {}
+    try:
+        return _genreg.load_manifest()
+    except Exception:
+        return {}
+
 
 def _resolves(curve):
     """True if a reference curve resolves to real BRep geometry it was projected from."""
@@ -48,11 +82,24 @@ def _fc_modulo_spline_interiors(sk):
     Mutates-and-restores within a try/finally so the model is left untouched.
     This is safe for the document tracker: ActionLog logs UI commandTerminated
     events, not API mutations, so this toggle adds no entries and does not affect
-    pendingChanges / clean=True gating. Cost is one solver recompute per
-    under-constrained spline sketch.
+    pendingChanges / clean=True gating.
+
+    Tier 3 — compute deferral. ``fitPoint.isFixed`` recompute is EAGER (each set
+    forces a recompute; measured ≈2.5 ms/point shallow, seconds/point on a deep
+    timeline), while the ``isFullyConstrained`` read is ~free. So pinning N
+    interiors naively costs N recomputes. We wrap the pin loop (and the restore)
+    in ``sketch.isComputeDeferred`` — which suspends sketch compute — so all N
+    pins settle in ONE recompute. Measured 23.6× faster on a 46-interior spline
+    with the identical verdict, and verified non-destructive on a sketch that
+    drives a cut feature (body volume byte-identical before/after, survives
+    computeAll). Toggling isFixed and restoring it net-zero never moves a fit
+    point, so the API's "deferred edit corrupts dependents" caveat — which is
+    about geometry changes — does not apply. Falls back to eager per-set
+    recompute if ``isComputeDeferred`` is unsettable.
     """
     saved = []
     pin_failures = 0
+    deferred = _set_deferred(sk, True)   # suspend sketch compute (Tier 3)
     try:
         for ci in range(sk.sketchCurves.count):
             cur = sk.sketchCurves.item(ci)
@@ -69,6 +116,8 @@ def _fc_modulo_spline_interiors(sk):
                     fp.isFixed = True
                 except Exception:
                     pin_failures += 1
+        if deferred:
+            _set_deferred(sk, False)     # one recompute settles all N pins
         if pin_failures:
             # Don't fail silently: a legitimate sculpted profile would look
             # under-constrained if pinning didn't take (e.g. a Fusion-version
@@ -78,11 +127,26 @@ def _fc_modulo_spline_interiors(sk):
                   f"spurious (is SketchPoint.isFixed settable in this Fusion build?)")
         return _is_fully_constrained(sk)
     finally:
+        # Restore exactly, also under deferral so unpinning is one recompute.
+        # Always leave isComputeDeferred False (Fusion expects it false at rest).
+        _set_deferred(sk, True)
         for fp, val in saved:
             try:
                 fp.isFixed = val
             except Exception:
                 pass
+        _set_deferred(sk, False)
+
+
+def _set_deferred(sk, value):
+    """Set ``sketch.isComputeDeferred`` (suspend/resume sketch compute), returning
+    True if it took. Tolerates Fusion builds where the property is unsettable —
+    the caller then simply pays the eager per-set recompute."""
+    try:
+        sk.isComputeDeferred = bool(value)
+        return True
+    except Exception:
+        return False
 
 
 def _is_fixed(entity):
@@ -130,7 +194,7 @@ def _curve_kind(curve):
         return "curve"
 
 
-def _check_sketch_anchoring(comp, comp_name, is_root_comp, issues):
+def _check_sketch_anchoring(comp, comp_name, is_root_comp, issues, manifest=None):
     """Verify every drawn sketch entity is positioned by a reference, not a
     computed coordinate — using Fusion's own solver as the judge of 'no free
     coordinate remains', rather than re-implementing constraint propagation.
@@ -205,6 +269,16 @@ def _check_sketch_anchoring(comp, comp_name, is_root_comp, issues):
                 f"them. Fully constrain against the projected reference.")
             continue
 
+        # Tier 2 fast path: if this sketch was produced by a CERTIFIED generator
+        # whose source is unchanged, its constraint topology was already proven
+        # fully-constrained-modulo-interiors against the solver offline — so trust
+        # it and skip the per-build pin/resolve (the ~seconds-each cost). (a) and
+        # (b) above still ran, so anchoring + no-Fix are independently enforced.
+        if _generator_certified(sk, manifest):
+            print(f"  TRUST {comp_name}/{sk.name}: certified generator "
+                  f"'{_genreg.read_stamp(sk)}' — skipped solver pin/resolve")
+            continue
+
         # Pin spline interiors and re-ask the solver. If still not fully
         # constrained, something beyond the interiors is loose — a line, a
         # radius, or an unanchored spline start/end.
@@ -216,6 +290,82 @@ def _check_sketch_anchoring(comp, comp_name, is_root_comp, issues):
                 f"(only fit-point spline interiors may stay free).")
             continue
         # else: only spline interiors are free → legitimate sculpted profile.
+
+
+def resolve_model_json(metadata_path=None):
+    """Resolve the model.json path for the current script.
+
+    Returns ``(path, found)``: ``path`` is the resolved metadata path (the
+    per-script ``<stem>_model.json`` if it exists, else ``<dir>/model.json``),
+    or ``None`` when no tracked script path is known; ``found`` is whether that
+    file exists on disk. Pure os/path logic — safe to call outside Fusion (used
+    by both ``validate_deps`` and ``validate_design`` to report a missing
+    model.json, and exercised by the offline tests).
+    """
+    import os
+
+    if metadata_path is not None:
+        return metadata_path, os.path.exists(metadata_path)
+
+    script_path = None
+    try:
+        from server.document_tracker import DocumentTracker
+        script_path = DocumentTracker._script_path
+    except Exception:
+        pass
+
+    if not script_path:
+        return None, False
+
+    script_dir = os.path.dirname(script_path)
+    stem = os.path.splitext(os.path.basename(script_path))[0]
+    per_script = os.path.join(script_dir, f"{stem}_model.json")
+    if os.path.exists(per_script):
+        return per_script, True
+    fallback = os.path.join(script_dir, "model.json")
+    return fallback, os.path.exists(fallback)
+
+
+def _validate_joint_registry(ctx, joints):
+    """Run the declarative joint-registry checks (issue 106) and print their report.
+
+    Two parts: an ADVISORY undeclared-contact pass (most contacts legitimately need no
+    joint, so it only NOTEs), then the per-type strength check on each declared joint.
+    Returns False on a HARD failure — a malformed declaration (unknown type / missing
+    field / unresolved body) or an unexpected error in the check itself (fail-closed,
+    like any other dependency error). Advisory flags/notes never fail.
+    """
+    ok = True
+
+    # Undeclared-contact check (advisory; never fails). Surfaces contacting bodies with
+    # no declared joint to nudge declaring load-bearing ones — but glued panels, butt/
+    # edge joints, shelves in dados and seated rails legitimately need none.
+    try:
+        from helpers.sp.joint_registry import joint_covers
+        from helpers.sp.mating import contacting_pairs
+        pairs = contacting_pairs(ctx)
+    except Exception:
+        pairs = []
+    undeclared = [(a, b) for (a, b) in pairs
+                  if not any(joint_covers(j, a, b) for j in joints)]
+    if undeclared:
+        print("--- Undeclared contacts (advisory; many contacts need no joint) ---")
+        for a, b in undeclared[:10]:
+            print(f"  NOTE  {a} and {b} are in contact but no joint is declared")
+        if len(undeclared) > 10:
+            print(f"         ... and {len(undeclared) - 10} more")
+
+    try:
+        from helpers.sp.joint_registry import validate_joints
+        jres = validate_joints(ctx, joints)
+        if not jres.get("ok", True):
+            ok = False
+    except Exception as e:
+        # An exception here is an unexpected internal/import error, not a declaration
+        # problem (validate_joint never raises) — fail closed so it surfaces loudly.
+        ok = False
+        print(f"  FAIL  joint strength check errored: {e}")
+    return ok
 
 
 def validate_deps(ctx, metadata_path=None):
@@ -236,36 +386,33 @@ def validate_deps(ctx, metadata_path=None):
     import re
 
     if metadata_path is None:
-        script_path = None
-        try:
-            from server.document_tracker import DocumentTracker
-            script_path = DocumentTracker._script_path
-        except Exception:
-            pass
-        if script_path:
-            script_dir = os.path.dirname(script_path)
-            stem = os.path.splitext(os.path.basename(script_path))[0]
-            per_script = os.path.join(script_dir, f"{stem}_model.json")
-            if os.path.exists(per_script):
-                metadata_path = per_script
-            else:
-                metadata_path = os.path.join(script_dir, "model.json")
-        else:
+        metadata_path, found = resolve_model_json(None)
+        if metadata_path is None:
             print("validate_deps: no metadata path and no script path found")
             return None
+    else:
+        found = os.path.exists(metadata_path)
 
-    if not os.path.exists(metadata_path):
-        print(f"validate_deps: {metadata_path} not found — skipping "
-              f"(create model.json to enable dependency validation)")
+    if not found:
+        print(f"validate_deps: no model.json at {metadata_path} — skipping "
+              f"sketch origin / traceability / fully-constrained checks. "
+              f"Create model.json to enable dependency validation.")
         return None
 
     with open(metadata_path, "r") as f:
         meta = json.load(f)
 
     deps = meta.get("deps", [])
+    joints = meta.get("joints", [])
     if not deps:
         print("validate_deps: no deps entries in metadata")
-        return True
+        # Joints are validated independently of the dependency tree, so a model that
+        # only declares joints (no deps) still gets its strength checks.
+        if not joints:
+            return True
+        jok = _validate_joint_registry(ctx, joints)
+        print(f"=== Dependency validation: {'PASS' if jok else 'FAIL'} ===\n")
+        return jok
 
     print(f"\n=== Dependency tree ({len(deps)} entries) ===")
     all_ok = True
@@ -305,6 +452,7 @@ def validate_deps(ctx, metadata_path=None):
     origin_bodies = set(d["body"] for d in deps if "origin" in _parents(d))
     origin_dim_issues = []
     anchor_issues = []
+    cert_manifest = _load_cert_manifest()   # Tier 2: certified-generator skips
 
     def _check_sketch_origin(comp, comp_name):
         for si in range(comp.sketches.count):
@@ -365,7 +513,8 @@ def validate_deps(ctx, metadata_path=None):
         has_root_body = bool(comp_bodies_in & origin_bodies)
         if not has_root_body:
             _check_sketch_origin(comp, comp.name)
-        _check_sketch_anchoring(comp, comp.name, has_root_body, anchor_issues)
+        _check_sketch_anchoring(comp, comp.name, has_root_body, anchor_issues,
+                                cert_manifest)
 
     if origin_dim_issues:
         print("--- Sketch origin check ---")
@@ -437,6 +586,14 @@ def validate_deps(ctx, metadata_path=None):
             print(f"  NOTE  {o}: exists in design but not in model.json")
     else:
         print(f"   OK   All {len(all_bodies)} bodies are tracked")
+
+    # --- Joint registry (issue 106) ---
+    # Only engages when the model opts in with a `joints` array, so models that don't
+    # use the registry aren't spammed. Per-type strength checks surface advisory
+    # WARNINGs; a malformed declaration (unknown type / unresolved body) is a HARD
+    # failure like any other dependency error.
+    if joints and not _validate_joint_registry(ctx, joints):
+        all_ok = False
 
     status = "PASS" if all_ok else "FAIL"
     print(f"=== Dependency validation: {status} ===\n")

@@ -31,6 +31,12 @@ This applies to **all** joint types (whether using templates or inline code):
 - **Tongue & groove**: tongue body cuts the groove, then joins the slat
 - **Panel grooves**: panel body (with tongues from edge rabbets) cuts the groove in each receiving board via Combine CUT (`keepTool=True`). The tongue-board overlap IS the groove — guaranteed perfect fit. Through tongues produce through grooves; stopped tongues produce stopped grooves. No separate groove sketches needed.
 
+**The dual — one cut shaping MANY members.** The inverse of combine-based joinery
+(one tool body → one receiver) is one *shaped* cut whose `participantBodies` span
+several assembled members at once, for a sculpted curve continuous across the seam.
+See rule 10 + `docs/continuous-cut.md` (generators `sp.base_arch_cut` /
+`sp.foot_flare_cut`).
+
 ## Tooling Body Pattern for Grooves
 
 > **When a groove receives a paneled body with tongues** (bottoms, lids, drawer bottoms), use the panel body itself as the cutting tool instead (see **Panel grooves** above). The tooling body approach below is for standalone grooves that don't receive a panel — dados for fixed shelves, rabbets for backs, etc.
@@ -168,6 +174,59 @@ combine(board_b, domino_body, CUT, True, "DM_CutB")
 # Result: both mortises cut, domino body visible between boards
 ```
 
+## CUT-Tool Direction & Sequencing (round-leg joinery — Ming table)
+
+When two members meet, **which one is the CUT tool is a design decision, not an
+arbitrary one** — it must match how the real joint is cut, and you commit to ONE
+direction. Getting it backwards still validates (a void is a void) but models the
+wrong joint.
+
+**Pick the tool by the joint, and cut one direction only.** On the Ming table the
+spandrel, apron, and top frame all wrap a round leg. The correct mechanism is the
+**leg cuts them**, never the reverse:
+
+- Cut a **through-slot in the leg** first — narrower than the spandrel thickness
+  (e.g. 0.25" slot in a 0.375" spandrel). This forks the leg top and leaves a
+  connecting web.
+- Use the **forked leg as the CUT tool** against the spandrel, apron, and frame.
+  Because the slot is narrower than the part, the cut leaves a tongue/neck rather
+  than severing it — and the round cheeks of the leg automatically carve the
+  roughly-dovetailed channels into the spandrel.
+- Do **not** also cut the leg with the apron. "Only the leg cuts the apron" — a
+  symmetric both-ways cut double-removes material and reads as a butt, not a wrap.
+
+**Cut joinery on the canonical part BEFORE the orienting Move, so it follows the
+part and its copies.** A CUT feature is carried by a later Move/Mirror only if it's
+already in the body's timeline when those run. The leg slot was first cut *after*
+the splay Move and came out left/right asymmetric (the vertical slot met the splayed
+legs differently). Moving the slot CUT *before* the two splay rotations made it
+rotate with the leg and propagate identically through all four mirror copies
+(spandrel↔leg contact went from 52/10 cm² to a symmetric 74 on every leg). See
+`docs/angled-construction.md` for the cut-before/cut-after rule.
+
+**Coped M&T into a round leg ("frame embraces the leg").** To make a square frame
+member wrap a round leg with a rounded shoulder:
+
+1. **Cope** the rail to the round leg — cut the rail by the leg so its shoulder
+   takes the leg's round profile.
+2. **Build the tenon body** protruding from the coped shoulder.
+3. **Cut the leg by the tenon** to carve the mortise (`keepTool=True` — tenon
+   survives).
+4. **JOIN the tenon to the rail.**
+
+When long and short rails enter the same leg, **stagger their tenons in Z** so they
+don't collide inside the round leg (long-rail tenons upper, short-rail lower).
+
+**One continuous profile split by a miter line.** Where an apron and its spandrel
+brackets read as one continuous coved piece, draw them as a **single elevation
+sketch** (apron band on top, spandrels hanging below, blended by quarter-circle
+coves), then `SplitBody` along the miter line into separate bodies and re-JOIN the
+apron fragments into one continuous body. Cut the bridle slot into the spandrel
+inside the miter, then let the leg + spandrel cut the apron for the fit. **Heed the
+SplitBody single-tool rule** (`docs/fusion-api-rules.md`) — one tool per call, or
+prefer a bounded CUT-then-JOIN notch over an infinite-plane split that severs the
+piece.
+
 ## Inline Joint Types
 
 ### Mortise and Tenon
@@ -194,6 +253,7 @@ For joints beyond M&T, T&G, and gap filling, **check for a template first** (`fr
 |-------|------|----------|--------|---------|
 | Frame & Panel | `docs/joinery/frame-and-panel.md` | `frame_and_panel` | `fp_` | Cabinet doors, chest lids, table tops, side panels |
 | Dado & Rabbet | `docs/joinery/dado-rabbet.md` | — (inline) | `dr_` | Shelves, case backs, drawer bottoms |
+| Three-way lap | `docs/joinery/lap-joint.md` | `three_way_lap` | — | Three radial stretchers at 120 degrees |
 | Lap Joint | `docs/joinery/lap-joint.md` | — | `lj_` | Frames, cross braces, lattice |
 | Box Joint | `docs/joinery/box-joint.md` | `finger_joint` | `bj_` | Boxes, drawers, decorative corners |
 | Bridle Joint | `docs/joinery/bridle-joint.md` | — | `br_` | Frame corners, open mortise T-connections |

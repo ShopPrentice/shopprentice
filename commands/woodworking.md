@@ -19,7 +19,9 @@ Before writing any code, plan the modeling steps the way an experienced designer
 
 1. **Plan before building.** Before writing code, outline every modeling step in order: which component, which feature, which replication strategy. Think: "If I were clicking through the Fusion 360 UI, what would I do next?" Write the plan as a step list (see Design-First Planning below).
 
-2. **Build one, replicate the rest.** Prefer building one template and using **Mirror** and **Rectangular Pattern** features for the rest. If you find yourself reaching for a Python `for` loop to create geometry, stop — use a Fusion 360 pattern instead. Building each congruent part from its own sketch is also the *token-expensive* path; one template + a pattern is cheaper AND parametric. **Exception:** Per-corner joinery (dovetails, box joints) where CUT/JOIN targets differ per corner requires independent construction at each corner — mirrors of CUT/JOIN extrudes inherit the original `participantBodies` reference and fail.
+   **Show the concept first (Claude Code, optional).** If you have `show_widget` (visualize MCP) *and* can spawn sub-agents, sketch a non-obvious joint to scale for the user before committing geometry — see `docs/visual-communication.md`. Lacking either tool (e.g. Codex): skip this note entirely — use text + post-build screenshots. It changes nothing about the build.
+
+2. **Build one, replicate the rest.** Prefer building one template and using **Mirror** and **Rectangular Pattern** features for the rest. If you find yourself reaching for a Python `for` loop to create geometry, stop — use a Fusion 360 pattern instead. Building each congruent part from its own sketch is also the *token-expensive* path; one template + a pattern is cheaper AND parametric. **Exception:** Per-corner joinery (dovetails, box joints) where CUT/JOIN targets differ per corner requires independent construction at each corner — mirrors of CUT/JOIN extrudes inherit the original `participantBodies` reference and fail. **Design replicable parts as a SINGLE extrude** (Combine-built parts can't be feature-patterned) and verify every pattern/mirror by BODY COUNT — the silent failure modes are in the `docs/fusion-api-rules.md` error table.
 
    `validate_design` surfaces a **replication advisory** when it finds congruent structural bodies built independently — it names the group and whether to Mirror or Pattern. It is **advisory only** (never fails the build), so don't let it derail a working build: finish the phase, then at a natural break refactor the named group to one template + Mirror/Pattern. To keep your build context lean, **delegate that refactor to a sub-agent** (give it the model + "replace these N congruent bodies with one template + Mirror/Pattern, preserve geometry, keep `validate_design` green"). For the per-corner-joinery exception above — or any intentionally-independent part — put `_norep` in the body name to opt out of the advisory.
 
@@ -56,11 +58,29 @@ Before writing any code, plan the modeling steps the way an experienced designer
    - **End grain to side grain** (fiber ends meeting a surface) — mechanical joint required (rail into leg = M&T, board corner = dovetail).
    - **End grain to end grain** — weakest possible bond. Always reinforce with a cross-grain element (spline, domino, biscuit).
 
+   **Mortise/tenon orientation:** cut the mortise WITH the mortise piece's grain (the
+   tenon's wider dimension runs ALONG that piece's fibers, derived from it — not
+   defaulted to "tall and narrow"). The joinery templates orient, gate, and auto-declare
+   this for you. **For a custom joint not in a template**, derive with
+   `sp.tenon_wide_axis`, gate with `sp.validate_joint_strength` (pass `pins=` for
+   pegs), declare it in `model.json`'s `joints` array, and read the whole story —
+   rationale, math, examples — in **`docs/joinery/grain-and-strength.md`**.
+
    **Wood movement determines attachment method:**
    - Wood expands/contracts across the grain (perpendicular to fiber direction). Narrow parts (legs, rails) are negligible. Wide panels (desk tops, table tops, seats > ~6") move measurably with seasonal humidity changes.
    - **Never rigidly attach a wide panel to a cross-grain apron.** Dominos, dowels, or screws through fixed holes lock the panel — when it shrinks, the cross-grain apron holds it in tension, splitting it.
    - **Use slotted fasteners** for cross-grain top-to-apron connections: `tabletop_button` (shop-made small L-shaped wooden blocks / clips whose tongue rides in an elongated slot — all-wood, any count per side), `tabletop_bracket` (steel L-bracket with slotted screw holes), Z-clips, or figure-8 fasteners. The slot allows the panel to slide across the grain while staying flat.
    - **Rigid attachment is OK** when the apron runs WITH the grain (both parts move together).
+
+10. **Saw the shape after glue-up — one cut shapes every member it crosses.** When a
+    single sculpted curve must flow across a joint between **≥2 separate bodies** (an
+    arched apron into its legs, a flared foot wrapping two faces), don't curve each
+    part and hope they meet: build the members rectilinear, assemble, then make ONE
+    Extrude-CUT whose `participantBodies` span them all — continuity across the seam
+    is exact by construction. The **dual of rule 6** (one cut, many receivers — not
+    one tool, one void). A single-body curve, even a glued-up panel modeled as one
+    body, is NOT this — it's a normal per-part profile. Reach for `sp.base_arch_cut` /
+    `sp.foot_flare_cut`; mechanics + pitfalls in **`docs/continuous-cut.md`**.
 
 ## Topic Reference
 
@@ -71,17 +91,20 @@ This skill is modular. The core (this file) covers fundamentals needed for every
 | Topic | When to Read | Status | File |
 |-------|-------------|--------|------|
 | **Angled Construction** | Splayed legs, stretchers/rails on splayed legs, through-tenons, compound angles, Sweep, Move, SplitBody | Tested (counter stool) | `docs/angled-construction.md` |
-| **Details & Finishing** | Fillets, chamfers, edge treatments (Phase 3) | Planned — inline quick reference below | `docs/details-and-finishing.md` |
+| **Details & Finishing** | Fillets, chamfers, edge treatments, leg tapers — use the `taper_legs` template, never hand-rolled wedge sketches (Phase 3) | Tested (white-oak table; straight/rake/splay fixtures) | `docs/details-and-finishing.md` |
 | **MCP Advanced** | Modifying existing designs, fixing dimensions, adding features to built models, delete-and-rebuild timeline sections | Tested (bar side table) | `docs/mcp-advanced.md` |
-| **Appearance** | Applying wood species, grain direction, multi-species designs — read before calling `apply_appearance`. Includes the `# APPEARANCE SPEC` comment-block convention for persisting grain overrides / multi-pass finish across `execute_script(clean=True)` rebuilds | Tested (blanket box) | `docs/appearance.md` |
+| **Appearance** | Applying wood species, grain direction, multi-species designs, lightening/darkening or recoloring a species ("make it lighter / less red") — read before calling `apply_appearance`. Includes the `# APPEARANCE SPEC` comment-block convention for persisting grain overrides / multi-pass finish across `execute_script(clean=True)` rebuilds | Tested (blanket box) | `docs/appearance.md` |
 | **Hardware Installation** | Importing STEP hardware (bed rail fasteners, hinges), positioning, caching, direction detection, component organization | Tested (queen + twin beds) | `docs/hardware-installation.md` |
 | **Joinery Rules** | Combine-based joinery, tooling bodies, edge rabbets, cross-component CUT patterns | Tested | `docs/joinery.md` |
+| **Grain & Strength** | **Read before any mortise & tenon.** Why fiber direction governs strength; the rule that a tenon's wider cross-section dimension runs ALONG the mortise piece's grain (derived, not assumed); the math + helpers (`grain_vector`, `tenon_wide_axis`) + validator (`validate_tenon_grain`) | Tested | `docs/joinery/grain-and-strength.md` |
 | **Screenshots** | Camera positioning, standard shots, transparent views, detail framing | Tested | `docs/screenshots.md` |
-| **Incremental Updates & Build Strategy** | Build order, component-by-component workflow, document management, script epilogue, interactive editing, rebuild-vs-patch | Tested | `docs/incremental-updates.md` |
+| **Visual Communication** | **Optional, Claude Code only** (needs `show_widget`/visualize MCP + sub-agents; Codex etc. skip). When you have both: sketch a joint / cross-section / structural choice for the user with `show_widget` *before* building to confirm intent — a sub-agent authors the SVG, you render it | Draft | `docs/visual-communication.md` |
+| **Incremental Updates & Build Strategy** | Build order, component-by-component workflow, document management, script epilogue, interactive editing, rebuild-vs-patch. Also **deriving a variation at a very different size** (propose the full proportion set up front, audit baked constants, datum-relative selection heuristics, volume-scaling validation) — read the Size Variations section only when the user is transforming the piece AND the envelope changes substantially; a single-parameter tweak needs none of it | Tested (Ming table → 平头案) | `docs/incremental-updates.md` |
 | **Replication & Common Errors** | Mirror, Pattern, body pattern ghost bodies, mirror+pattern limitation, 24-row error table | Tested | `docs/fusion-api-rules.md` |
 | **Helpers Reference** | `sp.*` function signatures, `sketch_rect_model`, `ev()`, feature builders | Tested | `docs/helpers-reference.md` |
 | **Organic Shapes** | Self-contained designer + recipe doc for sculpted forms. Shape taxonomy (5 classes): (1) turned/spindled parts — revolve, (2) flat-plan outlines — closed spline + extrude, (3) 3-D organic solids (lens-profile seats, rounded finial tips) — multi-section loft + tangent end conditions, (4) sculpted dish/saddle — sphere CUT, (5) character surfaces — Form T-splines (out-of-scope for scripting). Classes 1–4 include inline API snippets; also covers the approximate→refine→capture iteration loop and through-tenon trimming on organic surfaces | Tested (Esherick stool) | `docs/organic-shapes.md` |
 | **Loft** | Deep feature reference for advanced loft variants: closed-ring topology, rail/centerline guides, 1→N→1 branching manifolds, surface-only and loft-as-cut variants, closed-spline cross-section generators (kidney/star/cardioid), all end-condition types. **Don't preload** for common organic shapes — use the inline recipes in `organic-shapes.md` instead. Read this file only when a build actually needs one of these variants | Tested (18 fixtures) | `docs/loft.md` |
+| **Continuous Cut Across Members** | A single sculpted curve must flow across ≥2 assembled members for exact continuity over the seam (arched apron→legs, flared foot wrapping two faces). Build rectilinear, assemble, then ONE spanning Extrude-CUT (rule 10). Certified generators `sp.base_arch_cut`, `sp.foot_flare_cut` | Tested (bookcase) | `docs/continuous-cut.md` |
 
 ### Joinery Reference Files
 
@@ -95,6 +118,8 @@ Read the specific joint file **before writing joinery code**. Each file has para
 | **Drawbore M&T** | Stretcher-to-leg with offset pins for permanent tightness — workbenches, trestle tables, timber frames | Tested (Roubo workbench — through & blind variants) | `docs/joinery/drawbore.md` + `drawbore` template |
 | **Domino** | Hidden structural joints, kick boards, shelf-to-back, panel alignment — any time you need a loose tenon | Tested (counter stool, bookshelf) | `docs/joinery/domino-joint.md` |
 | **Dovetail** | Drawer fronts, premium boxes, visible corner joints where mechanical strength matters | Tested (pencil box, wrap box) | `docs/joinery/dovetail.md` |
+| **Full-Blind (Secret-Mitred) Dovetail** | Hidden corners that must read as a plain 45° miter from both outer faces — jewelry boxes, humidors, fine casework. Through dovetail buried behind a mitered lip; `corner()` is a generator (builds both boards). | Tested (corner generator — through + parameter-change validated) | `docs/joinery/full-blind-dovetail.md` + `full_blind_dovetail` template |
+| **Splayed (Compound-Angle) Dovetail** | Through dovetails on boxes whose sides lean outward — rice measures (米斗), splayed trays, knife boxes. Every corner interface is tilted: tail baselines follow the slanted shoulder line (unequal flank lengths), pins run with the pin board's grain. `frame()`/`boards()`/`corners()` build the whole splayed case as exact oblique sweeps — recompute-safe, live parameter edits. v1: square frustum only | Tested (midou-box — build + live recompute at 3 geometries) | `docs/joinery/splayed-dovetail.md` + `splayed_dovetail` template |
 | **Box Joint** | Boxes, drawers, decorative interlocking corners — simpler alternative to dovetails | Draft | `docs/joinery/box-joint.md` |
 | **Dado & Rabbet** | Shelves into sides, case backs, drawer bottoms, any panel-into-groove connection | Tested (bookshelf, template fixtures — through/stopped dado, rabbet, panel groove) | `docs/joinery/dado-rabbet.md` |
 | **Bridle Joint** | Frame corners, T-connections, open mortise-and-tenon at end of a rail | Draft | `docs/joinery/bridle-joint.md` |
@@ -107,6 +132,7 @@ Read the specific joint file **before writing joinery code**. Each file has para
 | **Tenon Wedge** | Through tenon tightening, fox wedging (blind tenons), Windsor spindle/stretcher locking — rect (2 wedges) or round (1 centred, trimmed to cylinder). Grain detected via principal axes of inertia; pass `grain_dir=` for ambiguous mortise pieces (seats, slabs) | Tested (Windsor chair — splayed legs + angled stretchers) | `docs/joinery/tenon-wedge.md` + `tenon_wedge` template |
 | **Bowtie / Butterfly Key** | Live edge slab crack stabilization, decorative inlay | Tested (twin bed) | `woodworking/templates/bowtie.py` |
 | **Tusk Tenon** | Knock-down through-tenon with tapered key — trestle tables, knock-down furniture, timber frames. Key blade MUST be narrower than tenon width. Multi-parent joint (key bears on receiver AND rides rail) | Tested (trestle table — through + mirror) | `docs/joinery/tusk-tenon.md` + `tusk_tenon` template |
+| **Breadboard End** | Cross-grain end cap for wide tops / doors / drop-leaves. Parametric tenon count + pins-per-tenon (0/1/2), through OR blind-from-bottom pins, and the wood-movement rule baked in: centre tenon pinned ROUND (fixed), every other tenon SLOTTED along the panel-width axis (grows with distance). Tongues grain-oriented per `grain-and-strength.md` | Draft | `docs/joinery/breadboard.md` + `breadboard` template |
 | **Tabletop Button** | Shop-made wooden top attachment — small L-shaped blocks (also: desktop clips, wood top clips) whose tongue rides in an elongated apron/frame slot, allowing cross-grain wood movement. Use instead of steel `tabletop_bracket` for all-wood builds. Caller decides pattern count (3, 4, or more per side) | Tested (trestle table) | `tabletop_button` template |
 
 **Read the topic/joinery file BEFORE writing code** that uses those techniques. The core skill provides the routing — the reference files provide the implementation details. For Draft files, treat instructions as a starting point and validate aggressively.
@@ -141,6 +167,7 @@ Before planning, identify the **furniture type** and **design style** from the u
 | Pergola | pergola, arbor, trellis, gazebo | `docs/types/pergola.md` |
 | Mirror frame | mirror, mirror frame, looking glass | `docs/types/mirror-frame.md` |
 | Shelf | shelf, floating shelf, wall shelf, ledge | `docs/types/shelf.md` |
+| Modular shelving | modular shelf, shelving system, post-and-peg shelving, standards-and-brackets, ladder shelf, wall shelf system | `docs/types/modular-shelving.md` |
 
 **Identify style** from visual cues, user description, or reference photos:
 
@@ -204,6 +231,7 @@ d.addDistanceDimension(origin, circle.centerSketchPoint, V, ...).parameter.expre
 2. Ask: "Does changing this parameter require other values to adjust?" If yes, those other values must be derived expressions, not independent parameters.
 3. Ask: "Is any geometry positioned using a value computed at script time?" If yes, add a sketch dimension with a parameter expression so it updates live.
 4. Ask: "Would a maker write this dimension on a cut list or sketch?" If yes, it should be a user parameter. If it's just "whatever's left over" after other dimensions are placed, derive it.
+5. Ask: "Do two parts meet or pass each other inside a third?" Fit dimensions that can collide (e.g. tenon depths meeting inside a leg) must be DERIVED with explicit clearance, never fixed at a value that exactly touches: `tenon_depth = "leg_size - (apron_thick + tenon_thick) / 2 - 0.0625 in"`, not `"1 in"`.
 
 **Example — dovetails:** `dt_tail_w` (tail width) + `dt_tail_count` are user parameters. `dt_pin_w = board_h / dt_tail_count - dt_tail_w` is derived. Changing count or tail width always produces evenly-spaced tails with symmetric half-pins. If `dt_pin_w` were an independent parameter instead, the user could easily set values where tails don't fit the board.
 
@@ -513,7 +541,7 @@ Quick reference:
 
 > **Full reference:** `docs/helpers-reference.md` — all `sp.*` function signatures, `sketch_rect_model` usage and limitations, `ev()` semantics, feature builder table.
 
-Scripts use `from helpers import sp` and `ctx = sp.DesignContext()`. Key functions: `sketch_rect_model`, `ext_new`, `ext_op`, `combine`, `mirror_body`, `mirror_feats`, `body_pattern`, `off_plane`, `make_comp`, `find_face`, `probe_orientations`.
+Scripts use `from helpers import sp` and `ctx = sp.DesignContext()`. Key functions: `sketch_rect_model`, `ext_new`, `ext_op`, `combine`, `mirror_body`, `mirror_feats`, `body_pattern`, `off_plane`, `make_comp`, `find_face`, `probe_orientations`. Certified sculpted-cut generators: `base_arch_cut`, `foot_flare_cut` (rule 10 / `docs/continuous-cut.md`).
 
 ## Joinery Rules
 
@@ -521,7 +549,7 @@ Scripts use `from helpers import sp` and `ctx = sp.DesignContext()`. Key functio
 
 **Core principle:** Build the tenon/tail as a body, CUT the receiving board (`keepTool=True`), JOIN to the owner. Timeline order: CUT first (root, assembly proxies), JOIN second (owning component). Cross-component: use `body.createForAssemblyContext(occ)` for CUT in root.
 
-**Templates:** `mortise_tenon`, `domino`, `dovetail`, `finger_joint`, `half_blind_dovetail`, `splayed_legs`, `dowel`, `drawbore`, `tenon_wedge`, `tusk_tenon`, `tabletop_button`, `dovetailed_drawer`. Use for joints with 4+ features; write inline for dado/rabbet/T&G. See `docs/joinery/README.md`.
+**Templates:** `mortise_tenon`, `domino`, `dovetail`, `finger_joint`, `half_blind_dovetail`, `full_blind_dovetail`, `splayed_legs`, `dowel`, `drawbore`, `tenon_wedge`, `tusk_tenon`, `breadboard`, `tabletop_button`, `dovetailed_drawer`. Use for joints with 4+ features; write inline for dado/rabbet/T&G. See `docs/joinery/README.md`.
 
 **Hardware:** use `hardware.recommend_hinge()` + `hardware.install_butt_hinge()` for hinges, plus the `pull` and `chest_lock` templates for non-hinge hardware. See `docs/hardware-installation.md`.
 
@@ -567,9 +595,28 @@ This allows the user (or a new agent session) to resume work by reading the READ
 
 **Multi-agent / parallel sessions.** When agents run concurrently (a fan-out), the **Session Manager keeps a dedicated Fusion document per agent** (keyed by session ID); your `execute_script` / `capture_design` / `validate_design` calls operate on YOUR document and `clean=True` rebuilds only it, so parallel agents never collide. Fusion serializes execution — expect latency, not incorrectness — so run the normal loop with no document coordination. If you lose your binding or `claim_document` reports a conflict, re-bind (`resolution='transfer'` to take a contested doc); after a restore, `clean=True` is rejected until you `sync_script`. See `docs/mcp-advanced.md`.
 
-**model.json:** Before writing the build script, create a `model.json` dependency tree — each entry pairs a `"body"` with its `"ref"`, the parent it was positioned from. `"ref"` may be one name or a list: every body needs ≥1 parent (a part seating against two lists both), and exactly one body references `"origin"` (the root). A two-parent sketch anchors to each parent's projected geometry on the axis that parent controls.
+**model.json (MANDATORY — create it FIRST, before the build script):** The dependency
+tree is what turns on `validate_design`'s sketch-quality checks (sketch origin enforcement,
+traceability, fully-constrained). **Without a `model.json` next to the script those checks do
+not run at all** — `validate_design` then reports `DEPS SKIPPED — no model.json` and its
+"PASS" only covers connectivity + interference. A model can pass that way with every sketch
+floating on Python-computed coordinates (the Ming-table trap: a multi-hour build reported
+green the whole time because the gate was never armed). So create `model.json` at project
+start, not as a retrofit. Each entry pairs a `"body"` with its `"ref"`, the parent it was
+positioned from. `"ref"` may be one name or a list: every body needs ≥1 parent (a part
+seating against two lists both), and exactly one body references `"origin"` (the root). A
+two-parent sketch anchors to each parent's projected geometry on the axis that parent controls.
 
-**Phase validation:** `validate_design` runs connectivity, interference, and dependency checks (single origin, sketch origin enforcement, bodies in components). Run it after EVERY phase. Completeness (all bodies tracked) is advisory — it won't fail the build.
+`model.json` also takes an optional top-level **`"joints"`** array: each declared joint
+gets a per-type strength check every build, and the completeness pass flags contacting
+bodies with no declared joint (advisory). Templates auto-declare theirs — declare
+**hand-built** joints yourself; schema in `docs/joinery/grain-and-strength.md`.
+
+**Phase validation:** `validate_design` runs connectivity, interference, and dependency checks
+(single origin, sketch origin enforcement, bodies in components). Run it after EVERY phase.
+Completeness (all bodies tracked) is advisory — it won't fail the build. **If you see
+`DEPS SKIPPED`, the dependency checks never ran — add `model.json` and re-validate; do not
+treat that result as a clean pass.**
 
 **Final step:** apply_appearance → get_product_shots → present to user.
 
@@ -637,9 +684,9 @@ Name every feature and body for a readable timeline and easy debugging:
 ## Verification Checklist
 1. Component tree shows logical grouping (or root-only for small pieces)
 2. Timeline shows: build features > mirror, template > mirror > pattern
-3. Change a major dimension > verify ALL sides update correctly
+3. **`validate_parametrics` → passed** — ±5% sweep of every leaf parameter; run it on a freshly rebuilt or saved document. Fix fragile parameters by deriving the fit (Parameter Planning #5). Caveats + resume path: `docs/incremental-updates.md` § Parameter Robustness.
 4. Change element width > verify counts increase/decrease on all sides
 5. Section Analysis > verify joinery alignment
 6. Verify no overlapping joints at corners
 7. Body count matches expected (diagnostic print confirms no accidental merges or orphans)
-8. **`validate_design` → passed.** Single call checks connectivity (1 cluster) + interference (0 real overlaps) + dependency tree (single origin root, sketch origin enforcement, bodies in components). It also prints a **replication advisory** (congruent bodies built independently → Mirror/Pattern) — advisory only, does NOT affect pass/fail; address it per rule 2 (sub-agent refactor) or tag with `_norep`. Run after EVERY phase.
+8. **`validate_design` → passed.** Single call checks connectivity (1 cluster) + interference (0 real overlaps) + **feature impact** (a CUT that changes no geometry FAILS, named in `featureImpact`) + dependency tree (single origin root, sketch origin enforcement, bodies in components). It also prints a **replication advisory** (congruent bodies built independently → Mirror/Pattern) — advisory only, does NOT affect pass/fail; address it per rule 2 (sub-agent refactor) or tag with `_norep`. Run after EVERY phase.

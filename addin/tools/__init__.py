@@ -14,6 +14,7 @@ from . import modify_parameters
 from . import check_interference
 from . import check_connectivity
 from . import validate_design
+from . import validate_parametrics
 from . import get_product_shots
 from . import create_demo_video
 from . import suppress_features
@@ -27,3 +28,5 @@ from . import export_step
 from . import apply_appearance
 from . import claim_document
 from . import get_queue_status
+
+from . import capture_cam
