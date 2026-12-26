@@ -593,7 +593,8 @@ def _sketch_rebate_pocket(comp, plane, origin_yz, size_yz, depth_cm,
     yw, zh = size_yz
     # Oversized pocket: margin on all sides + depth
     sk, pr = sp.sketch_rect_model(comp, plane,
-        (0, y0 - margin, z0 - margin),  # X is ignored (on-plane)
+        # X comes from the plane itself: sketch_rect_model needs an origin ON it
+        (plane.geometry.origin.x, y0 - margin, z0 - margin),
         {"y": yw + 2 * margin, "z": zh + 2 * margin},
         f"{name}_Sk", ev)
     feat = sp.ext_op(comp, pr, f"{depth_cm + margin} cm", CUT, board,

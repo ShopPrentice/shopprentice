@@ -81,13 +81,15 @@ def run(context):
     side_r.name = "f1_Side_R"
 
     # Shelves
-    _, pr = sp.sketch_rect_model(f1, f1.xYConstructionPlane,
+    _, pr = sp.sketch_rect_model(f1,
+        sp.off_plane(f1, f1.xYConstructionPlane, "f1_shelf_z1", "f1_Shelf1_Pl"),
         ("side_t", "0 in", "f1_shelf_z1"),
         {"x": "inner_w", "y": "side_d"}, "f1_Shelf1_Sk", ctx.ev)
     shelf1 = sp.ext_new(f1, pr, "shelf_t", "f1_Shelf1").bodies.item(0)
     shelf1.name = "f1_Shelf_1"
 
-    _, pr = sp.sketch_rect_model(f1, f1.xYConstructionPlane,
+    _, pr = sp.sketch_rect_model(f1,
+        sp.off_plane(f1, f1.xYConstructionPlane, "f1_shelf_z2", "f1_Shelf2_Pl"),
         ("side_t", "0 in", "f1_shelf_z2"),
         {"x": "inner_w", "y": "side_d"}, "f1_Shelf2_Sk", ctx.ev)
     shelf2 = sp.ext_new(f1, pr, "shelf_t", "f1_Shelf2").bodies.item(0)
@@ -138,7 +140,8 @@ def run(context):
     side_r = sp.mirror_body(f2, side_l, f2_mid, "f2_SideR_Mir").bodies.item(0)
     side_r.name = "f2_Side_R"
 
-    _, pr = sp.sketch_rect_model(f2, f2.xZConstructionPlane,
+    _, pr = sp.sketch_rect_model(f2,
+        sp.off_plane(f2, f2.xZConstructionPlane, "side_d - back_t", "f2_Back_Pl"),
         ("side_t", "side_d - back_t", "0 in"),
         {"x": "inner_w", "z": "side_h"}, "f2_Back_Sk", ctx.ev)
     back = sp.ext_new(f2, pr, "back_t", "f2_Back").bodies.item(0)
@@ -182,7 +185,8 @@ def run(context):
     side_r = sp.mirror_body(f3, side_l, f3_mid, "f3_SideR_Mir").bodies.item(0)
     side_r.name = "f3_Side_R"
 
-    _, pr = sp.sketch_rect_model(f3, f3.xYConstructionPlane,
+    _, pr = sp.sketch_rect_model(f3,
+        sp.off_plane(f3, f3.xYConstructionPlane, "f3_shelf_z", "f3_Shelf_Pl"),
         ("side_t", "f3_stop", "f3_shelf_z"),
         {"x": "inner_w", "y": "side_d - f3_stop"}, "f3_Shelf_Sk", ctx.ev)
     shelf = sp.ext_new(f3, pr, "shelf_t", "f3_Shelf").bodies.item(0)

@@ -350,7 +350,8 @@ def run(context):
         post_body.name = f"Post_{fix_size}"
 
         # Rail: 1.5" x 10" x 20" long, butted against post
-        _, pr = af.sketch_rect_model(fix_c, fix_c.xYConstructionPlane,
+        _, pr = af.sketch_rect_model(fix_c,
+            af.off_plane(fix_c, fix_c.xYConstructionPlane, "2.5 in", "Rail_Pl"),
             ("3 in", f"{y_offset + fix_ev('0.75 in')} cm", "2.5 in"),
             {"x": "20 in", "y": "1.5 in"}, "Rail_Sk", fix_ev)
         rail_ext = af.ext_new(fix_c, pr, "10 in", "Rail")
