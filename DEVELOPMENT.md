@@ -77,6 +77,7 @@ The ShopPrentice add-in provides an MCP server on `localhost:9100` with tools fo
 |------|---------|
 | `execute_script` | Run Python in Fusion 360 (`sandbox=true` for validation, `clean=true` for rebuild) |
 | `capture_design` | Full introspection: parameters, components, body geometry, timeline |
+| `capture_project_checkpoint` | Compact, read-only project handoff and saved-state comparison; see [project checkpoints](docs/project-checkpoint.md) |
 | `validate_design` | Connectivity + interference check in one call |
 | `modify_parameters` | Change values with incremental recompute |
 | `get_screenshot` | Viewport capture with camera orientation |
