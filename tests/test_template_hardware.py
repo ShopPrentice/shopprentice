@@ -41,7 +41,8 @@ def run(context):
     occ1 = sp.make_comp(root, "P1")
     comp1 = occ1.component
 
-    sk, pr = sp.sketch_rect_model(comp1, comp1.xZConstructionPlane,
+    sk, pr = sp.sketch_rect_model(comp1,
+        sp.off_plane(comp1, comp1.xZConstructionPlane, "p1_off_y", "P1_Front_Pl"),
         ("0 in", "p1_off_y", "0 in"),
         {"x": "8 in", "z": "6 in"}, "P1_Front_Sk", ctx.ev)
     drawer_front = sp.ext_new(comp1, pr, "0.75 in", "P1_Front").bodies.item(0)

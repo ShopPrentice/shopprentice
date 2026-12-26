@@ -50,7 +50,8 @@ def run(context):
     post_a = sp.ext_new(root, pr, "post_h", "Post_A").bodies.item(0)
     post_a.name = "post_a"
 
-    _, pr2 = sp.sketch_rect_model(root, root.xYConstructionPlane,
+    _, pr2 = sp.sketch_rect_model(root,
+        sp.off_plane(root, root.xYConstructionPlane, "post_h", "Post_B_Pl"),
         ("0 in", "0 in", "post_h"),
         {"x": "post_w", "y": "post_w"}, "Post_B_Sk", ctx.ev)
     post_b = sp.ext_new(root, pr2, "post_h", "Post_B").bodies.item(0)
