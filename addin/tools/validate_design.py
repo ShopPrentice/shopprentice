@@ -520,7 +520,8 @@ def _check_detail_after_replicate(root_comp, tol=0.05):
     return {"advisory": True, "groups": findings}
 
 
-def handler(exclude_prefixes: list = None, min_contact_cm2: float = None) -> dict:
+def handler(exclude_prefixes: list = None, min_contact_cm2: float = None,
+            mode: str = None, baseline_id: str = None) -> dict:
     """Run all structural validation checks on the current design."""
 
     try:
@@ -673,8 +674,16 @@ def handler(exclude_prefixes: list = None, min_contact_cm2: float = None) -> dic
         status = "PASSED" if passed else "FAILED"
         msg = f"{status}: {', '.join(parts)}"
 
+        if mode is not None or baseline_id is not None:
+            from .report_output import design_summary, format_report
+            result = format_report(result, design_summary(result), mode=mode,
+                                   baseline_id=baseline_id, document=app.activeDocument,
+                                   scope=("design", tuple(sorted(set(prefixes))), min_area))
+
+        content = (json.dumps(result, separators=(",", ":"))
+                   if mode in ("summary", "diff") else json.dumps(result, indent=2))
         return {
-            "content": [{"type": "text", "text": json.dumps(result, indent=2)}],
+            "content": [{"type": "text", "text": content}],
             "isError": False,
             "message": msg
         }
@@ -759,6 +768,13 @@ tool = Tool.create_simple(
                        "flagged as weak and cause the check to fail.",
     }
 )
+
+tool.add_input_property("mode", {
+    "type": "string", "enum": ["summary", "diff", "full"],
+    "description": "summary: all current findings; diff: summary plus changes; full: details. Omit for legacy full output."
+}).add_input_property("baseline_id", {
+    "type": "string", "description": "Required for diff: previous snapshotId on this document/session with the same validation options."
+})
 
 item = Item.create_tool_item(
     tool=tool,
